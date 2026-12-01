@@ -19,7 +19,7 @@ import { RequestStatus } from '@prisma/client';
  * ============================================================================
  */
 
-export type FinalDayKind = 'PAGI' | 'MALAM' | 'WORK' | 'OFF' | 'CUTI' | 'IZIN' | 'SAKIT';
+export type FinalDayKind = 'PAGI' | 'MALAM' | 'WORK' | 'OFF' | 'UNASSIGNED' | 'CUTI' | 'IZIN' | 'SAKIT';
 
 export interface FinalDayState {
   date: string;
@@ -45,6 +45,7 @@ export interface MonthlyWorkStatistics {
   pagi: number;
   malam: number;
   off: number;
+  unassigned: number;
   cuti: number;
   izin: number;
   sakit: number;
@@ -157,7 +158,9 @@ export async function getFinalScheduleStates(
     } else if (s) {
       const kind = shiftKindOf(s.shift.code, s.shift.name);
       shiftKey = kind;
-      if (s.status === 'OFF' || kind === 'OFF') {
+      if (s.sourceShiftLabel === 'OFF') {
+        finalStatus = 'UNASSIGNED';
+      } else if (s.status === 'OFF' || kind === 'OFF') {
         finalStatus = 'OFF';
       } else {
         finalStatus = kind ?? 'WORK';
@@ -203,6 +206,7 @@ export async function getMonthlyWorkStatistics(
     pagi: 0,
     malam: 0,
     off: 0,
+    unassigned: 0,
     cuti: 0,
     izin: 0,
     sakit: 0,
@@ -224,6 +228,9 @@ export async function getMonthlyWorkStatistics(
         break;
       case 'OFF':
         stats.off += 1;
+        break;
+      case 'UNASSIGNED':
+        stats.unassigned += 1;
         break;
       case 'CUTI':
         stats.cuti += 1;
@@ -258,6 +265,7 @@ export async function getOperatorYearlyWorkStatistics(userId: string, year: numb
       pagi: m.pagi,
       malam: m.malam,
       off: m.off,
+      unassigned: m.unassigned,
       cuti: m.cuti,
       izin: m.izin,
       sakit: m.sakit,

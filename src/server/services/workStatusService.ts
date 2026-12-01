@@ -106,7 +106,7 @@ export async function getOperatorWorkStatus(
   if (!schedule || schedule.status === ScheduleStatus.OFF) {
     return {
       status: AttendanceStatus.OFF,
-      statusLabel: 'OFF',
+      statusLabel: schedule?.sourceShiftLabel === 'OFF' ? 'TIDAK DITEMPATKAN' : 'OFF',
       shift: schedule?.shift
         ? {
             id: schedule.shift.id,

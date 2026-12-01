@@ -68,6 +68,7 @@ export async function getScheduleSummary(year: number): Promise<ScheduleSummaryD
       userId: true,
       operatorNameSnapshot: true,
       operatorEmployeeIdSnapshot: true,
+      sourceShiftLabel: true,
       shift: { select: { code: true, name: true } },
       user: { select: { id: true, name: true, employeeId: true, role: true } },
     },
@@ -130,7 +131,7 @@ export async function getScheduleSummary(year: number): Promise<ScheduleSummaryD
       perMonth[monthIdx].totalScheduled += 1;
       if (kind === 'pagi') perMonth[monthIdx].pagi += 1;
       else perMonth[monthIdx].malam += 1;
-    } else if (kind === 'off' || s.status === ScheduleStatus.OFF) {
+    } else if (s.sourceShiftLabel !== 'OFF' && (kind === 'off' || s.status === ScheduleStatus.OFF)) {
       perMonth[monthIdx].off += 1;
     }
 
@@ -143,7 +144,7 @@ export async function getScheduleSummary(year: number): Promise<ScheduleSummaryD
       op.totalScheduled += 1;
       if (kind === 'pagi') op.pagi += 1;
       else op.malam += 1;
-    } else if (kind === 'off' || s.status === ScheduleStatus.OFF) {
+    } else if (s.sourceShiftLabel !== 'OFF' && (kind === 'off' || s.status === ScheduleStatus.OFF)) {
       op.off += 1;
     }
   }

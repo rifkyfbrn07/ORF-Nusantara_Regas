@@ -69,7 +69,7 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
 
   const coverageMax = Math.max(1, ...data.coverage.map((c) => Math.max(c.pagi, c.malam)));
   const customShiftLabels = useMemo(() => Array.from(new Set(data.operators.flatMap((operator) =>
-    operator.days.map((day) => day.sourceShiftLabel).filter((label): label is string => Boolean(label) && !['Pg', 'Mlm', 'Off'].includes(label!))
+    operator.days.map((day) => day.sourceShiftLabel).filter((label): label is string => Boolean(label) && !['Pg', 'Mlm', 'Off', 'OFF'].includes(label!))
   ))).sort(), [data.operators]);
 
   function exportRoster() {
@@ -337,6 +337,7 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
         <LegendItem boxClass="bg-[#EAF4FC] border-[#BBDFF5] text-[#0066B3]" label="Pg = 07.00 - 19.00" />
         <LegendItem boxClass="bg-[#0F315A] border-[#0F315A] text-white" label="Mlm = 19.00 - 07.00" />
         <LegendItem boxClass="bg-red-50 text-[#DC2626] border-red-200" label="Off = Libur" />
+        <LegendItem boxClass="bg-slate-100 border-slate-300 text-slate-700" label="OFF = Tanpa penempatan tim" />
         {customShiftLabels.map((label) => (
           <LegendItem key={label} boxClass="bg-slate-100 border-slate-300 text-slate-700" label={`${label} = sesuai sumber Excel`} />
         ))}

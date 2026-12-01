@@ -13,6 +13,7 @@ function shiftCellClass(cell: RosterDayCell): string {
   if (cell.shiftKey === 'PAGI') return 'bg-[#EAF4FC] text-[#0066B3] border-[#BBDFF5]';
   if (cell.shiftKey === 'MALAM') return 'bg-[#0F315A] text-white border-[#0F315A]';
   if (cell.shiftKey === 'OFF') return 'bg-red-50 text-[#DC2626] border-red-200';
+    if (cell.sourceShiftLabel === 'OFF') return 'bg-slate-100 text-slate-600 border-slate-300';
   if (cell.sourceShiftLabel) return 'bg-violet-50 text-violet-800 border-violet-200';
   // Belum ada record jadwal untuk tanggal tsb ("belum dijadwalkan").
   if (cell.shiftCode === null) return 'bg-white text-slate-300 border-dashed border-slate-300';

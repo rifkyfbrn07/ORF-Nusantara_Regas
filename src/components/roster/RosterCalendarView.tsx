@@ -17,10 +17,11 @@ const SHIFT_CHIP: Record<string, string> = {
   PAGI: 'bg-[#EAF4FC] text-[#0066B3] border-[#BBDFF5]',
   MALAM: 'bg-[#0F315A] text-white border-[#0F315A]',
   OFF: 'bg-red-50 text-[#DC2626] border-red-200',
+  UNASSIGNED: 'bg-slate-100 text-slate-600 border-slate-300',
 };
 
-const SHIFT_LABEL: Record<string, string> = { PAGI: 'P', MALAM: 'M', OFF: 'O' };
-const SHIFT_FULL: Record<string, string> = { PAGI: 'Pagi', MALAM: 'Malam', OFF: 'Off' };
+const SHIFT_LABEL: Record<string, string> = { PAGI: 'P', MALAM: 'M', OFF: 'O', UNASSIGNED: 'OFF' };
+const SHIFT_FULL: Record<string, string> = { PAGI: 'Pagi', MALAM: 'Malam', OFF: 'Libur rotasi', UNASSIGNED: 'Tidak ditempatkan' };
 
 function initials(name: string): string {
   const parts = (name || '').trim().split(/\s+/).filter(Boolean);
@@ -78,7 +79,7 @@ export function RosterCalendarView({
       };
       if (personal && focus) {
         const cell = focus.days.find((x) => x.day === d);
-        list.push({ ...base, personalShift: cell ? cell.shiftKey : null });
+          list.push({ ...base, personalShift: cell?.sourceShiftLabel === 'OFF' ? 'UNASSIGNED' : cell ? cell.shiftKey : null });
       } else {
         let pagi = 0, malam = 0, off = 0;
         const iniPagi: string[] = [], iniMalam: string[] = [];
@@ -175,6 +176,9 @@ export function RosterCalendarView({
         <span className="flex items-center gap-1 text-[9.5px] font-semibold text-slate-500">
           <span className={`inline-flex items-center justify-center w-5 h-4 rounded border text-[8px] font-black ${SHIFT_CHIP.OFF}`}>O</span> Off (Libur)
         </span>
+          <span className="flex items-center gap-1 text-[9.5px] font-semibold text-slate-500">
+            <span className={`inline-flex items-center justify-center w-5 h-4 rounded border text-[8px] font-black ${SHIFT_CHIP.UNASSIGNED}`}>OFF</span> Tanpa penempatan
+          </span>
         <span className="flex items-center gap-1 text-[9.5px] font-semibold text-slate-500">
           <span className="h-2.5 w-2.5 rounded border border-red-300 bg-red-50" /> Sabtu/Minggu/tanggal merah (indikator tanggal)
         </span>

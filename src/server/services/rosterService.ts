@@ -126,23 +126,26 @@ function pad2(n: number): string {
 function parseRosterNotes(notes: string | null): {
   isRoster: boolean;
   team: string | null;
+  unassigned: boolean;
   positionSuffix: string | null;
   hsseMarshall: boolean;
 } {
-  if (!notes) return { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
+  if (!notes) return { isRoster: false, team: null, unassigned: false, positionSuffix: null, hsseMarshall: false };
   const segments = notes.split(' | ').map((s) => s.trim());
   if (segments[0] !== 'Roster ORF') {
-    return { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
+    return { isRoster: false, team: null, unassigned: false, positionSuffix: null, hsseMarshall: false };
   }
   let team: string | null = null;
+  let unassigned = false;
   let positionSuffix: string | null = null;
   let hsseMarshall = false;
   for (const seg of segments.slice(1)) {
-    if (/^Team .+$/.test(seg)) team = seg.slice(5).trim();
+    if (seg === 'NO_TEAM') unassigned = true;
+    else if (/^Team .+$/.test(seg)) team = seg.slice(5).trim();
     else if (seg === 'HSSE Marshall') hsseMarshall = true;
     else if (seg) positionSuffix = seg;
   }
-  return { isRoster: true, team, positionSuffix, hsseMarshall };
+  return { isRoster: true, team, unassigned, positionSuffix, hsseMarshall };
 }
 
 function shiftKeyOf(code: string): RosterShiftKey | null {
@@ -539,7 +542,7 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
   // Metadata non-identitas roster tetap dibaca dari notes jadwal.
   const meta = schedules
     .map((s) => parseRosterNotes(s.notes))
-    .find((m) => m.isRoster) || { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
+    .find((m) => m.isRoster) || { isRoster: false, team: null, unassigned: false, positionSuffix: null, hsseMarshall: false };
 
   const scheduleByDate = new Map(schedules.map((s) => [s.date, s]));
   const counts = { pagi: 0, malam: 0, off: 0 };
@@ -606,7 +609,7 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
     // PRIVACY: contact person hanya di-serialize untuk MANAGER/ADMIN
     // (keputusan otorisasi dibuat server-side oleh halaman pemanggil).
     phone: params.includeContacts ? user.phone : null,
-    team: meta.team || user.team?.trim() || null,
+    team: meta.unassigned ? null : meta.team || user.team?.trim() || null,
     isTeamLead: params.teamLeadUserIds.has(user.id),
     positionSuffix: meta.positionSuffix,
     hsseMarshall: meta.hsseMarshall,

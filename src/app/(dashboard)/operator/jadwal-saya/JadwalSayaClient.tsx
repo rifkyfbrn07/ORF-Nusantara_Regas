@@ -49,12 +49,13 @@ export function JadwalSayaClient({
   const monthLabel = `${['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'][data.month - 1]} ${data.year}`;
 
   const counts = React.useMemo(() => {
-    const c = { pagi: 0, malam: 0, off: 0, cuti: 0, izin: 0, sakit: 0, work: 0 };
+    const c = { pagi: 0, malam: 0, off: 0, unassigned: 0, cuti: 0, izin: 0, sakit: 0, work: 0 };
     for (const d of days) {
       if (d.finalStatus === 'PAGI') c.pagi += 1;
       else if (d.finalStatus === 'MALAM') c.malam += 1;
       else if (d.finalStatus === 'WORK') c.work += 1;
       else if (d.finalStatus === 'OFF') c.off += 1;
+      else if (d.finalStatus === 'UNASSIGNED') c.unassigned += 1;
       else if (d.finalStatus === 'CUTI') c.cuti += 1;
       else if (d.finalStatus === 'IZIN') c.izin += 1;
       else if (d.finalStatus === 'SAKIT') c.sakit += 1;
@@ -132,7 +133,7 @@ export function JadwalSayaClient({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <KpiCard label="Shift Pagi (Pg)" value={String(counts.pagi)} accent="border-l-[#0066B3]" sub="07.00 - 19.00" />
         <KpiCard label="Shift Malam (Mlm)" value={String(counts.malam)} accent="border-l-[#0F315A]" sub="19.00 - 07.00" />
-        <KpiCard label="Hari Kerja" value={String(counts.work)} accent="border-l-emerald-500" sub={`OFF ${counts.off} · Libur`} />
+        <KpiCard label="Hari Kerja" value={String(counts.work)} accent="border-l-emerald-500" sub={`Libur ${counts.off} · Tanpa penempatan ${counts.unassigned}`} />
         <KpiCard
           label="Cuti / Izin / Sakit"
           value={String(counts.cuti + counts.izin + counts.sakit)}
@@ -258,10 +259,10 @@ function ScheduleTable({ days, holidayNames }: { days: FinalDayState[]; holidayN
                   <td title={holidayNames[day.date] || (isRedDate(day.date) ? 'Akhir pekan' : undefined)} className={`px-3 py-2 font-mono font-bold ${isRedDate(day.date, holidayNames) ? 'text-red-600' : 'text-[#0B3568]'}`}>{day.date}</td>
                   <td title={holidayNames[day.date] || (isRedDate(day.date) ? 'Akhir pekan' : undefined)} className={`px-3 py-2 font-semibold ${isRedDate(day.date, holidayNames) ? 'text-red-600' : 'text-slate-500'}`}>{day.weekday}, {day.date.slice(8, 10)} {MONTHS[Number(day.date.slice(5, 7)) - 1]}</td>
                   <td className="px-3 py-2 font-bold text-[#123D70]">
-                    {day.finalStatus === 'OFF' ? '—' : day.shiftName ?? '—'}
+                    {day.finalStatus === 'OFF' ? '—' : day.finalStatus === 'UNASSIGNED' ? 'OFF' : day.shiftName ?? '—'}
                   </td>
                   <td className="px-3 py-2 font-mono text-slate-500">
-                    {day.finalStatus === 'OFF' ? '—' : day.startTime && day.endTime ? `${day.startTime} - ${day.endTime}` : '—'}
+                    {day.finalStatus === 'OFF' || day.finalStatus === 'UNASSIGNED' ? '—' : day.startTime && day.endTime ? `${day.startTime} - ${day.endTime}` : '—'}
                   </td>
                   <td className="px-3 py-2">
                     <FinalBadge finalStatus={day.finalStatus} />
@@ -287,6 +288,7 @@ function FinalBadge({ finalStatus }: { finalStatus: FinalDayState['finalStatus']
   if (finalStatus === 'IZIN') return <span className="inline-flex rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[9.5px] font-black text-teal-700">IZIN</span>;
   if (finalStatus === 'SAKIT') return <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[9.5px] font-black text-rose-700">SAKIT</span>;
   if (finalStatus === 'OFF') return <span className="inline-flex rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[9.5px] font-black text-red-600">OFF</span>;
+  if (finalStatus === 'UNASSIGNED') return <span title="Tidak mendapatkan penempatan tim" className="inline-flex rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[9.5px] font-black text-slate-600">OFF · TIDAK DITEMPATKAN</span>;
   if (finalStatus === 'PAGI' || finalStatus === 'MALAM' || finalStatus === 'WORK') {
     return <span className="inline-flex rounded-full border border-[#BBDFF5] bg-[#EAF4FC] px-2 py-0.5 text-[9.5px] font-black text-[#0066B3]">KERJA</span>;
   }
@@ -325,6 +327,7 @@ function dayFinalStatus(
 ): FinalDayKind | null {
   const lv = overlay[`${opId}|${cell.date}`];
   if (lv) return lv;
+  if (cell.sourceShiftLabel === 'OFF') return 'UNASSIGNED';
   if (cell.status === 'OFF' || cell.shiftKey === 'OFF') return 'OFF';
   if (cell.shiftKey === 'PAGI') return 'PAGI';
   if (cell.shiftKey === 'MALAM') return 'MALAM';
@@ -336,12 +339,14 @@ const SHIFT_FILTERS = [
   { key: 'PAGI', label: 'Pagi' },
   { key: 'MALAM', label: 'Malam' },
   { key: 'OFF', label: 'OFF' },
+  { key: 'UNASSIGNED', label: 'Tanpa penempatan' },
 ] as const;
 
 const STATUS_FILTERS = [
   { key: 'ALL', label: 'Semua Status' },
   { key: 'WORK', label: 'Kerja' },
   { key: 'OFF', label: 'OFF' },
+  { key: 'UNASSIGNED', label: 'Tanpa penempatan' },
   { key: 'CUTI', label: 'Cuti' },
   { key: 'IZIN', label: 'Izin' },
   { key: 'SAKIT', label: 'Sakit' },
@@ -372,8 +377,8 @@ function JadwalOperatorPanel({
   rosterPlan: 'STANDARD' | 'TA2026' | 'RAFI';
 }) {
   const [query, setQuery] = React.useState('');
-  const [shiftFilter, setShiftFilter] = React.useState<'ALL' | 'PAGI' | 'MALAM' | 'OFF'>('ALL');
-  const [statusFilter, setStatusFilter] = React.useState<'ALL' | 'WORK' | 'OFF' | 'CUTI' | 'IZIN' | 'SAKIT'>('ALL');
+  const [shiftFilter, setShiftFilter] = React.useState<'ALL' | 'PAGI' | 'MALAM' | 'OFF' | 'UNASSIGNED'>('ALL');
+  const [statusFilter, setStatusFilter] = React.useState<'ALL' | 'WORK' | 'OFF' | 'UNASSIGNED' | 'CUTI' | 'IZIN' | 'SAKIT'>('ALL');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
 
   const rowByOp = React.useMemo(() => new Map(rosterOperators.map((r) => [r.id, r])), [rosterOperators]);

@@ -44,9 +44,9 @@ export function AnnualRosterGeneratorButton() {
   async function saveRoster() {
     if (!preview) return;
     if (preview.missingPhaseTeams.length) return toast.error('Fase 2026 tidak valid untuk Team ' + preview.missingPhaseTeams.join(', ') + '. Jadwal tidak dapat dibuat.');
-    if (preview.unassignedOperators.length) return toast.error('Tentukan Team A/B/C untuk semua operator sebelum menyimpan.');
     if (preview.targetScheduleCount > 0) return toast.error('Tahun 2027 sudah memiliki jadwal; data tidak ditimpa.');
-    const confirmed = window.confirm('Simpan ' + preview.expectedRows.toLocaleString('id-ID') + ' jadwal tahun 2027? Sumber fase 2026 tidak diubah. Jadwal 2027 akan dibuat satu kali dan tidak dapat digenerate ulang di atas data yang sudah tersimpan.');
+    const offRows = preview.unassignedOperators.length * preview.daysInYear;
+    const confirmed = window.confirm('Simpan ' + preview.expectedRows.toLocaleString('id-ID') + ' jadwal tahun 2027? ' + offRows.toLocaleString('id-ID') + ' entri OFF akan dibuat untuk operator tanpa penempatan. Sumber fase 2026 tidak diubah. Jadwal 2027 dibuat satu kali dan tidak ditimpa jika sudah tersimpan.');
     if (!confirmed) return;
     setBusy(true);
     try {
@@ -64,7 +64,7 @@ export function AnnualRosterGeneratorButton() {
     }
   }
 
-  const canSave = Boolean(preview && preview.expectedRows > 0 && preview.targetScheduleCount === 0 && preview.missingPhaseTeams.length === 0 && preview.unassignedOperators.length === 0);
+  const canSave = Boolean(preview && preview.expectedRows > 0 && preview.targetScheduleCount === 0 && preview.missingPhaseTeams.length === 0);
 
   return <>
     <button type="button" onClick={() => { setOpen(true); void loadPreview(1, {}); }} className="inline-flex items-center gap-2 rounded-lg border border-[#BBDFF5] bg-white px-3 py-2 text-xs font-bold text-[#0B3568] hover:bg-[#F3F8FC]">
@@ -94,13 +94,13 @@ export function AnnualRosterGeneratorButton() {
 
           <div className="mt-4 rounded-lg border border-slate-200 p-3">
             <div className="mb-2 text-xs font-black text-[#0B3568]">Penempatan personel aktif tahun 2027</div>
-            <p className="mb-2 text-[11px] text-slate-500">Pilih team untuk operator baru atau yang belum memiliki team. Fase team tetap dihitung dari jadwal 2026; perubahan di sini hanya berlaku pada snapshot jadwal baru.</p>
+            <p className="mb-2 text-[11px] text-slate-500">Operator tanpa team tetap masuk ke seluruh tanggal 2027 dengan status OFF. Pg/Mlm/Off mengikuti fase 4/4/4 team; perubahan penempatan di sini hanya berlaku pada snapshot jadwal baru.</p>
             <div className="max-h-44 overflow-auto">
               <table className="w-full min-w-[560px] text-left text-xs"><thead className="sticky top-0 bg-white text-slate-500"><tr><th className="p-2">Operator aktif</th><th className="p-2">Employee ID</th><th className="p-2">Team saat ini</th><th className="p-2">Team 2027</th></tr></thead>
-                <tbody>{preview.operators.map((operator) => <tr key={operator.id} className="border-t border-slate-100"><td className="p-2 font-semibold text-slate-700">{operator.name}<span className="block text-[10px] font-normal text-slate-400">{operator.position}</span></td><td className="p-2 text-slate-600">{operator.employeeId}</td><td className="p-2 text-slate-600">{operator.currentTeam ?? 'Belum ditentukan'}</td><td className="p-2"><select value={assignments[operator.id] ?? ''} onChange={(event) => void changeTeam(operator.id, (event.target.value || null) as RosterTeam | null)} className="field" aria-label={'Team 2027 ' + operator.name}><option value="">Pilih team</option><option value="A">Team A</option><option value="B">Team B</option><option value="C">Team C</option></select></td></tr>)}</tbody>
+                <tbody>{preview.operators.map((operator) => <tr key={operator.id} className="border-t border-slate-100"><td className="p-2 font-semibold text-slate-700">{operator.name}<span className="block text-[10px] font-normal text-slate-400">{operator.position}</span></td><td className="p-2 text-slate-600">{operator.employeeId}</td><td className="p-2 text-slate-600">{operator.currentTeam ?? 'OFF'}</td><td className="p-2"><select value={assignments[operator.id] ?? ''} onChange={(event) => void changeTeam(operator.id, (event.target.value || null) as RosterTeam | null)} className="field" aria-label={'Team 2027 ' + operator.name}><option value="">OFF — tanpa penempatan</option><option value="A">Team A</option><option value="B">Team B</option><option value="C">Team C</option></select></td></tr>)}</tbody>
               </table>
             </div>
-            {preview.unassignedOperators.length > 0 && <p className="mt-2 text-[11px] font-semibold text-amber-700">Perlu pemetaan: {preview.unassignedOperators.map((operator) => operator.name).join(', ')}</p>}
+            {preview.unassignedOperators.length > 0 && <p className="mt-2 rounded-md bg-slate-100 p-2 text-[11px] text-slate-700">Akan dijadwalkan OFF tanpa tim: {preview.unassignedOperators.map((operator) => operator.name).join(', ')}</p>}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -109,7 +109,7 @@ export function AnnualRosterGeneratorButton() {
           </div>
           <div className="mt-2 max-h-[42vh] overflow-auto rounded-lg border border-slate-200">
             <table className="w-full min-w-[800px] border-collapse text-left text-[11px]"><thead className="sticky top-0 bg-slate-50 text-slate-500"><tr><th className="p-2">Tanggal</th><th className="p-2">Nama Operator</th><th className="p-2">Tim</th><th className="p-2">Shift</th><th className="p-2">Status</th><th className="p-2">Periode Rotasi</th></tr></thead>
-              <tbody>{preview.monthEntries.map((entry) => <tr key={entry.date + ':' + entry.userId} className="border-t border-slate-100"><td className="p-2 tabular-nums">{entry.date}</td><td className="p-2 font-semibold text-slate-700">{entry.name}</td><td className="p-2">Team {entry.team}</td><td className="p-2"><span className={'rounded px-2 py-1 font-black ' + (entry.shift === 'Pg' ? 'bg-emerald-50 text-emerald-700' : entry.shift === 'Mlm' ? 'bg-[#0F315A] text-white' : 'bg-slate-100 text-slate-500')}>{entry.shift}</span></td><td className="p-2">{entry.status}</td><td className="p-2 text-slate-500">{entry.rotationPeriod}</td></tr>)}</tbody>
+              <tbody>{preview.monthEntries.map((entry) => <tr key={entry.date + ':' + entry.userId} className="border-t border-slate-100"><td className="p-2 tabular-nums">{entry.date}</td><td className="p-2 font-semibold text-slate-700">{entry.name}</td><td className="p-2">{entry.team ? 'Team ' + entry.team : '—'}</td><td className="p-2"><span className={'rounded px-2 py-1 font-black ' + (entry.shift === 'Pg' ? 'bg-emerald-50 text-emerald-700' : entry.shift === 'Mlm' ? 'bg-[#0F315A] text-white' : entry.shift === 'OFF' ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 text-slate-500')}>{entry.shift}</span></td><td className="p-2">{entry.shift === 'OFF' ? 'OFF · tidak ditempatkan' : entry.shift === 'Off' ? 'LIBUR' : 'WORK'}</td><td className="p-2 text-slate-500">{entry.rotationPeriod}</td></tr>)}</tbody>
             </table>
             {preview.monthEntries.length === 0 && <p className="p-4 text-center text-xs text-slate-500">Belum ada preview. Periksa kembali fase atau team operator.</p>}
           </div>

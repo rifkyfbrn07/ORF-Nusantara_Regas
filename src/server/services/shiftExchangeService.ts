@@ -650,7 +650,7 @@ export async function getMyOffCalendar(userId: string, year: number, month: numb
     id: s.id,
     date: s.date,
     status: s.status,
-    isEligibleOff: s.status === ScheduleStatus.OFF && !busy.has(s.id),
+    isEligibleOff: s.status === ScheduleStatus.OFF && s.shift.code === 'ORF_OFF' && !busy.has(s.id),
     shift: {
       id: s.shift.id,
       name: s.shift.name,
@@ -670,7 +670,7 @@ export async function getMyOffCalendar(userId: string, year: number, month: numb
 export async function getOperatorEligibleOffDays(operatorId: string) {
   const today = formatJakartaDate();
   const rows = await prisma.schedule.findMany({
-    where: { userId: operatorId, status: ScheduleStatus.OFF, date: { gte: today } },
+    where: { userId: operatorId, status: ScheduleStatus.OFF, shift: { code: 'ORF_OFF' }, date: { gte: today } },
     orderBy: { date: 'asc' },
     include: { shift: true, location: true },
   });
