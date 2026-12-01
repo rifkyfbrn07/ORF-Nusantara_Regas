@@ -1,156 +1,201 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { recordAuditLog } from '@/server/services/auditService';
 
-export interface AnnualRosterOperator {
-  sourceKey: string;
-  name: string;
-  team: string | null;
-  position: string | null;
-  suggestedUserId: string | null;
-}
-
+export type RosterTeam = 'A' | 'B' | 'C';
 export interface AnnualRosterPreview {
-  sourceYear: number;
-  targetYear: number;
-  sourceScheduleCount: number;
-  targetScheduleCount: number;
-  sourceOperatorCount: number;
-  targetDays: number;
-  sourceMissingCells: number;
-  operators: AnnualRosterOperator[];
-  activeOperators: { id: string; name: string; employeeId: string; team: string | null; position: string }[];
+  sourceYear: number; targetYear: 2027; sourceRows: number; targetScheduleCount: number;
+  daysInYear: number; expectedRows: number;
+  rotations: { team: RosterTeam; phaseOffset: number; dec31Shift: 'Pg' | 'Mlm' | 'Off'; jan1Shift: 'Pg' | 'Mlm' | 'Off'; sourcePeople: number }[];
+  operators: { id: string; name: string; employeeId: string; position: string; currentTeam: string | null; assignedTeam: RosterTeam | null }[];
+  missingPhaseTeams: RosterTeam[]; unassignedOperators: { id: string; name: string }[];
+  monthEntries: { date: string; userId: string; name: string; team: RosterTeam; shift: 'Pg' | 'Mlm' | 'Off'; status: 'WORK' | 'OFF'; rotationPeriod: string }[];
+  month: number;
+}
+type RotationCode = 'P' | 'M' | 'O';
+const TEAMS: RosterTeam[] = ['A', 'B', 'C'];
+const SOURCE_YEAR = 2026;
+const TARGET_YEAR = 2027;
+
+function isTeam(value: string | null): value is RosterTeam { return value === 'A' || value === 'B' || value === 'C'; }
+function getDaysInYear(year: number) { return (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86_400_000; }
+function getDaysInMonth(year: number, month: number) { return new Date(Date.UTC(year, month, 0)).getUTCDate(); }
+function dayOffset(date: string, year: number) { return Math.floor((Date.parse(date + 'T00:00:00Z') - Date.UTC(year, 0, 1)) / 86_400_000); }
+
+function teamFromRow(row: { operatorTeamSnapshot: string | null; notes: string | null }): RosterTeam | null {
+  const snapshot = row.operatorTeamSnapshot?.trim().toUpperCase() ?? '';
+  if (isTeam(snapshot)) return snapshot;
+  const noteTeam = row.notes?.split(' | ').map((part) => part.trim()).find((part) => /^Team\s+[ABC]$/i.test(part))?.slice(5).trim().toUpperCase() ?? '';
+  return isTeam(noteTeam) ? noteTeam : null;
+}
+function rotationCode(raw: string): RotationCode | null {
+  const value = raw.trim().toLocaleLowerCase('id');
+  if (['pg', 'pagi', 'orf_pagi'].includes(value)) return 'P';
+  if (['mlm', 'malam', 'orf_malam'].includes(value)) return 'M';
+  if (['off', 'óff', 'libur', 'orf_off'].includes(value)) return 'O';
+  return null;
+}
+function codeAt(dayIndex: number, phaseOffset: number): RotationCode {
+  const cycleDay = ((dayIndex + phaseOffset) % 12 + 12) % 12;
+  return cycleDay < 4 ? 'P' : cycleDay < 8 ? 'M' : 'O';
+}
+function displayCode(code: RotationCode): 'Pg' | 'Mlm' | 'Off' { return code === 'P' ? 'Pg' : code === 'M' ? 'Mlm' : 'Off'; }
+function assignTeam(assignments: Record<string, RosterTeam | null> | undefined, id: string, currentTeam: string | null): RosterTeam | null {
+  const assigned = assignments && Object.prototype.hasOwnProperty.call(assignments, id) ? assignments[id] : currentTeam;
+  return isTeam(assigned) ? assigned : null;
 }
 
-function dayCount(year: number) {
-  return (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86_400_000;
-}
-
-export async function previewAnnualRoster(sourceYear: number, targetYear: number): Promise<AnnualRosterPreview> {
-  if (!Number.isInteger(sourceYear) || !Number.isInteger(targetYear) || sourceYear < 2020 || targetYear < 2020 || sourceYear > 2100 || targetYear > 2100 || sourceYear === targetYear) {
-    throw new Error('Tahun sumber dan tujuan harus berbeda dan berada pada rentang 2020–2100.');
+async function loadRotationEvidence(sourceYear: number) {
+  if (sourceYear !== SOURCE_YEAR) throw new Error('Sumber fase rotasi untuk generate 2027 harus jadwal 2026.');
+  const rows = await prisma.schedule.findMany({
+    where: { date: { gte: sourceYear + '-01-01', lt: (sourceYear + 1) + '-01-01' }, notes: { startsWith: 'Roster ORF' } },
+    select: { date: true, operatorNameSnapshot: true, operatorTeamSnapshot: true, notes: true, sourceShiftLabel: true, shift: { select: { code: true } } },
+    orderBy: [{ date: 'asc' }, { operatorNameSnapshot: 'asc' }],
+  });
+  const identities = new Map<string, { team: RosterTeam; name: string; candidates: Set<number> }>();
+  const datesByTeam = new Map<RosterTeam, Set<string>>(TEAMS.map((team) => [team, new Set()]));
+  const codesByDate = new Map<string, Set<RotationCode>>();
+  for (const row of rows) {
+    const team = teamFromRow(row);
+    const name = row.operatorNameSnapshot?.trim();
+    if (!team || !name) continue;
+    const code = rotationCode(row.sourceShiftLabel || row.shift.code);
+    if (!code) throw new Error('Kode shift pada ' + row.date + ' untuk ' + name + ' / Team ' + team + ' tidak termasuk Pg, Mlm, atau Off. Fase tidak dapat ditentukan.');
+    const key = team + ':' + name;
+    let identity = identities.get(key);
+    if (!identity) {
+      identity = { team, name, candidates: new Set(Array.from({ length: 12 }, (_, index) => index)) };
+      identities.set(key, identity);
+    }
+    const index = dayOffset(row.date, sourceYear);
+    for (const phase of Array.from(identity.candidates)) if (codeAt(index, phase) !== code) identity.candidates.delete(phase);
+    datesByTeam.get(team)!.add(row.date);
+    const dateKey = team + ':' + row.date;
+    if (!codesByDate.has(dateKey)) codesByDate.set(dateKey, new Set());
+    codesByDate.get(dateKey)!.add(code);
   }
+  const phases = new Map<RosterTeam, { phaseOffset: number; sourcePeople: number }>();
+  const missingPhaseTeams: RosterTeam[] = [];
+  const sourceDays = getDaysInYear(sourceYear);
+  for (const team of TEAMS) {
+    const people = Array.from(identities.values()).filter((person) => person.team === team);
+    const candidates = new Set(Array.from({ length: 12 }, (_, index) => index));
+    for (const person of people) {
+      if (person.candidates.size === 0) throw new Error('Pola 4/4/4 sumber tidak konsisten untuk ' + person.name + ' (Team ' + team + '). Periksa jadwal 2026 sebelum generate.');
+      for (const candidate of Array.from(candidates)) if (!person.candidates.has(candidate)) candidates.delete(candidate);
+    }
+    const conflictingDate = Array.from(codesByDate.entries()).find(([key, codes]) => key.startsWith(team + ':') && codes.size > 1);
+    if (conflictingDate) throw new Error('Team ' + team + ' memiliki lebih dari satu kode shift pada ' + conflictingDate[0].slice(2) + '. Fase tim tidak dapat dipastikan.');
+    const seenDates = datesByTeam.get(team)!;
+    if (seenDates.size !== sourceDays || !seenDates.has(sourceYear + '-12-31') || candidates.size !== 1 || people.length === 0) {
+      missingPhaseTeams.push(team);
+      continue;
+    }
+    phases.set(team, { phaseOffset: Array.from(candidates)[0], sourcePeople: people.length });
+  }
+  return { rows, phases, missingPhaseTeams };
+}
 
-  const [rows, targetScheduleCount, activeOperators] = await Promise.all([
-    prisma.schedule.findMany({
-      where: { date: { gte: `${sourceYear}-01-01`, lt: `${sourceYear + 1}-01-01` } },
-      select: {
-        id: true, date: true, userId: true, operatorNameSnapshot: true, operatorEmployeeIdSnapshot: true,
-        operatorTeamSnapshot: true, operatorPositionSnapshot: true, shiftId: true, status: true, notes: true,
-        locationId: true, sourceShiftLabel: true, user: { select: { id: true, employeeId: true, name: true, role: true, isActive: true, team: true, position: true } },
-      },
-      orderBy: [{ date: 'asc' }, { id: 'asc' }],
-    }),
-    prisma.schedule.count({ where: { date: { gte: `${targetYear}-01-01`, lt: `${targetYear + 1}-01-01` } } }),
-    prisma.user.findMany({ where: { role: 'OPERATOR', isActive: true }, select: { id: true, name: true, employeeId: true, team: true, position: true }, orderBy: { name: 'asc' } }),
+export async function previewAnnualRoster(sourceYear = SOURCE_YEAR, targetYear = TARGET_YEAR, assignments?: Record<string, RosterTeam | null>, month = 1): Promise<AnnualRosterPreview> {
+  if (sourceYear !== SOURCE_YEAR || targetYear !== TARGET_YEAR) throw new Error('Fitur ini membuat jadwal 2027 dari pola sumber tahun 2026.');
+  if (!Number.isInteger(month) || month < 1 || month > 12) throw new Error('Bulan preview tidak valid.');
+  const [evidence, operators, targetScheduleCount, location] = await Promise.all([
+    loadRotationEvidence(sourceYear),
+    prisma.user.findMany({ where: { role: 'OPERATOR', isActive: true }, select: { id: true, name: true, employeeId: true, position: true, team: true }, orderBy: [{ team: 'asc' }, { name: 'asc' }] }),
+    prisma.schedule.count({ where: { date: { gte: targetYear + '-01-01', lt: (targetYear + 1) + '-01-01' } } }),
+    prisma.location.findFirst({ where: { code: 'ORF-MKG' }, select: { id: true } }),
   ]);
-  const eligibleRows = rows.filter((row) => row.user?.role === 'OPERATOR' || Boolean(row.operatorNameSnapshot?.trim()));
-
-  const people = new Map<string, AnnualRosterOperator>();
-  const occupied = new Set<string>();
-  for (const row of eligibleRows) {
-    const user = row.user?.role === 'OPERATOR' ? row.user : null;
-    const snapshotName = row.operatorNameSnapshot?.trim();
-    if (!user && !snapshotName) continue;
-    const sourceKey = user ? `user:${user.id}` : `snapshot:${row.operatorEmployeeIdSnapshot || snapshotName}:${row.operatorTeamSnapshot || ''}`;
-    const name = snapshotName || user?.name || 'Nama tidak tersedia';
-    if (!people.has(sourceKey)) {
-      const suggested = user?.isActive ? user.id : activeOperators.find((candidate) => candidate.name.trim().toLocaleLowerCase('id') === name.trim().toLocaleLowerCase('id'))?.id ?? null;
-      people.set(sourceKey, {
-        sourceKey, name,
-        team: row.operatorTeamSnapshot ?? user?.team ?? null,
-        position: row.operatorPositionSnapshot ?? user?.position ?? null,
-        suggestedUserId: suggested,
+  if (!location) throw new Error('Lokasi ORF-MKG tidak tersedia. Jadwal tidak dapat dibuat.');
+  const selected = operators.map((operator) => ({ ...operator, assignedTeam: assignTeam(assignments, operator.id, operator.team) }));
+  const unassignedOperators = selected.filter((operator) => !operator.assignedTeam).map(({ id, name }) => ({ id, name }));
+  const daysInYear = getDaysInYear(targetYear);
+  const yearStartOffset = (Date.UTC(targetYear, 0, 1) - Date.UTC(sourceYear, 0, 1)) / 86_400_000;
+  const monthEntries: AnnualRosterPreview['monthEntries'] = [];
+  for (let day = 1; day <= getDaysInMonth(targetYear, month); day++) {
+    const date = targetYear + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    const offset = yearStartOffset + day - 1;
+    for (const operator of selected) {
+      const team = operator.assignedTeam;
+      if (!team) continue;
+      const rotation = evidence.phases.get(team);
+      if (!rotation) continue;
+      const absoluteCycleDay = offset + rotation.phaseOffset;
+      const code = codeAt(offset, rotation.phaseOffset);
+      monthEntries.push({
+        date, userId: operator.id, name: operator.name, team, shift: displayCode(code), status: code === 'O' ? 'OFF' : 'WORK',
+        rotationPeriod: 'Siklus ' + (Math.floor(absoluteCycleDay / 12) + 1) + ' · hari ke-' + (absoluteCycleDay % 12 + 1),
       });
     }
-    const dateOffset = Math.floor((Date.parse(`${row.date}T00:00:00Z`) - Date.UTC(sourceYear, 0, 1)) / 86_400_000);
-    occupied.add(`${dateOffset}:${sourceKey}`);
   }
-  const operators = Array.from(people.values()).sort((a, b) => (a.team ?? '').localeCompare(b.team ?? '') || a.name.localeCompare(b.name, 'id'));
+  const rotations = TEAMS.flatMap((team) => {
+    const rotation = evidence.phases.get(team);
+    if (!rotation) return [];
+    const sourceEndOffset = dayOffset(sourceYear + '-12-31', sourceYear);
+    return [{
+      team, phaseOffset: rotation.phaseOffset,
+      dec31Shift: displayCode(codeAt(sourceEndOffset, rotation.phaseOffset)),
+      jan1Shift: displayCode(codeAt(yearStartOffset, rotation.phaseOffset)),
+      sourcePeople: rotation.sourcePeople,
+    }];
+  });
+  const expectedRows = selected.filter((operator) => operator.assignedTeam && evidence.phases.has(operator.assignedTeam)).length * daysInYear;
   return {
-    sourceYear, targetYear, sourceScheduleCount: eligibleRows.length, targetScheduleCount,
-    sourceOperatorCount: operators.length, targetDays: dayCount(targetYear),
-    sourceMissingCells: Math.max(0, operators.length * dayCount(sourceYear) - occupied.size),
-    operators, activeOperators,
+    sourceYear, targetYear: TARGET_YEAR, sourceRows: evidence.rows.length, targetScheduleCount, daysInYear, expectedRows,
+    rotations, operators: selected.map(({ id, name, employeeId, position, team, assignedTeam }) => ({ id, name, employeeId, position, currentTeam: team, assignedTeam })),
+    missingPhaseTeams: evidence.missingPhaseTeams, unassignedOperators, monthEntries, month,
   };
 }
 
-export async function generateAnnualRoster(sourceYear: number, targetYear: number, mapping: Record<string, string>, actorId: string) {
-  const preview = await previewAnnualRoster(sourceYear, targetYear);
-  if (preview.sourceScheduleCount === 0 || preview.sourceOperatorCount === 0) throw new Error(`Tidak ada jadwal operator sumber pada ${sourceYear}.`);
-  if (preview.targetScheduleCount > 0) throw new Error(`Tahun ${targetYear} sudah memiliki ${preview.targetScheduleCount} jadwal. Tidak ada data yang diubah.`);
+export async function generateAnnualRoster(assignments: Record<string, RosterTeam | null>, actorId: string) {
+  const preview = await previewAnnualRoster(SOURCE_YEAR, TARGET_YEAR, assignments, 1);
+  if (preview.missingPhaseTeams.length) throw new Error('Fase rotasi 2026 tidak dapat dipastikan untuk Team ' + preview.missingPhaseTeams.join(', ') + '. Tidak ada jadwal yang disimpan.');
+  if (preview.unassignedOperators.length) throw new Error('Tentukan Team A/B/C untuk operator: ' + preview.unassignedOperators.map((operator) => operator.name).join(', ') + '.');
+  if (preview.targetScheduleCount > 0) throw new Error('Tahun 2027 sudah memiliki ' + preview.targetScheduleCount + ' jadwal. Tidak ada data yang ditimpa.');
+  if (!preview.operators.length || preview.expectedRows !== preview.operators.length * preview.daysInYear) throw new Error('Jumlah jadwal tidak lengkap. Generate dibatalkan.');
 
-  const activeIds = new Set(preview.activeOperators.map((operator) => operator.id));
-  const mappedIds = Array.from(new Set(preview.operators.map((operator) => mapping[operator.sourceKey]).filter(Boolean)));
-  const missing = preview.operators.filter((operator) => !activeIds.has(mapping[operator.sourceKey]));
-  if (missing.length) throw new Error(`Pemetaan operator belum lengkap: ${missing.map((operator) => operator.name).join(', ')}.`);
-
-  const sourceRows = await prisma.schedule.findMany({
-    where: { date: { gte: `${sourceYear}-01-01`, lt: `${sourceYear + 1}-01-01` } },
-    select: {
-      date: true, userId: true, operatorNameSnapshot: true, operatorEmployeeIdSnapshot: true,
-      operatorTeamSnapshot: true, operatorPositionSnapshot: true, shiftId: true, status: true,
-      notes: true, locationId: true, sourceShiftLabel: true,
-      user: { select: { id: true, name: true, employeeId: true, role: true } },
-    },
-  });
-  const keyForRow = (row: typeof sourceRows[number]) => row.user?.role === 'OPERATOR'
-    ? `user:${row.user.id}`
-    : row.operatorNameSnapshot?.trim()
-      ? `snapshot:${row.operatorEmployeeIdSnapshot || row.operatorNameSnapshot.trim()}:${row.operatorTeamSnapshot || ''}`
-      : null;
-  const sourceByDateAndPerson = new Map<string, typeof sourceRows[number]>();
-  for (const row of sourceRows) {
-    const key = keyForRow(row);
-    if (key) sourceByDateAndPerson.set(`${row.date}:${key}`, row);
-  }
-  const targetUsers = await prisma.user.findMany({ where: { id: { in: mappedIds }, role: 'OPERATOR', isActive: true }, select: { id: true, name: true, employeeId: true, position: true, team: true } });
-  const targetById = new Map(targetUsers.map((user) => [user.id, user]));
-  const locationIds = new Set(sourceRows.map((row) => row.locationId));
-  const rowsToCreate: {
-    userId: string; date: string; shiftId: string; status: typeof sourceRows[number]['status']; notes: string | null;
-    locationId: string; operatorNameSnapshot: string; operatorEmployeeIdSnapshot: string; operatorTeamSnapshot: string | null;
-    operatorPositionSnapshot: string; sourceShiftLabel: string | null;
-  }[] = [];
-  const sourceDays = dayCount(sourceYear);
-  const targetDays = dayCount(targetYear);
-  const targetDayOwners = new Map<string, string>();
-  for (let targetOffset = 0; targetOffset < targetDays; targetOffset++) {
-    const targetDate = new Date(Date.UTC(targetYear, 0, 1 + targetOffset)).toISOString().slice(0, 10);
-    const patternDate = new Date(Date.UTC(sourceYear, 0, 1 + (targetOffset % sourceDays))).toISOString().slice(0, 10);
-    for (const operator of preview.operators) {
-      const source = sourceByDateAndPerson.get(`${patternDate}:${operator.sourceKey}`);
-      if (!source) continue;
-      const userId = mapping[operator.sourceKey];
-      const targetUser = targetById.get(userId);
-      if (!targetUser) throw new Error(`Akun operator tujuan ${userId} tidak lagi aktif. Muat ulang preview.`);
-      const targetSlot = `${targetDate}:${userId}`;
-      const otherSourceName = targetDayOwners.get(targetSlot);
-      if (otherSourceName) throw new Error(`Pemetaan ${otherSourceName} dan ${operator.name} bertabrakan pada ${targetDate}. Pilih pemetaan operator yang berbeda untuk tanggal tersebut.`);
-      targetDayOwners.set(targetSlot, operator.name);
-      rowsToCreate.push({
-        userId, date: targetDate, shiftId: source.shiftId, status: source.status, notes: source.notes,
-        locationId: source.locationId, operatorNameSnapshot: targetUser.name, operatorEmployeeIdSnapshot: targetUser.employeeId,
-        operatorTeamSnapshot: targetUser.team, operatorPositionSnapshot: targetUser.position, sourceShiftLabel: source.sourceShiftLabel,
+  const [activeUsers, shifts, location] = await Promise.all([
+    prisma.user.findMany({ where: { role: 'OPERATOR', isActive: true }, select: { id: true, name: true, employeeId: true, position: true } }),
+    prisma.shift.findMany({ where: { code: { in: ['ORF_PAGI', 'ORF_MALAM', 'ORF_OFF'] }, isActive: true }, select: { id: true, code: true } }),
+    prisma.location.findFirst({ where: { code: 'ORF-MKG' }, select: { id: true } }),
+  ]);
+  const phaseByTeam = new Map(preview.rotations.map((rotation) => [rotation.team, rotation.phaseOffset]));
+  const shiftIds = new Map(shifts.map((shift) => [shift.code, shift.id]));
+  if (!location || ['ORF_PAGI', 'ORF_MALAM', 'ORF_OFF'].some((code) => !shiftIds.has(code))) throw new Error('Lokasi atau shift wajib belum tersedia.');
+  const teams = new Map(activeUsers.map((user) => [user.id, assignTeam(assignments, user.id, null)]));
+  const entries: Prisma.ScheduleCreateManyInput[] = [];
+  const yearStartOffset = (Date.UTC(TARGET_YEAR, 0, 1) - Date.UTC(SOURCE_YEAR, 0, 1)) / 86_400_000;
+  for (let day = 0; day < preview.daysInYear; day++) {
+    const date = new Date(Date.UTC(TARGET_YEAR, 0, day + 1)).toISOString().slice(0, 10);
+    const offset = yearStartOffset + day;
+    for (const user of activeUsers) {
+      const team = teams.get(user.id);
+      if (!team) throw new Error('Team operator ' + user.name + ' belum dipetakan.');
+      const phase = phaseByTeam.get(team);
+      if (phase === undefined) throw new Error('Fase Team ' + team + ' tidak ditemukan.');
+      const code = codeAt(offset, phase);
+      const shiftCode = code === 'P' ? 'ORF_PAGI' : code === 'M' ? 'ORF_MALAM' : 'ORF_OFF';
+      entries.push({
+        userId: user.id, date, shiftId: shiftIds.get(shiftCode)!, locationId: location.id,
+        status: code === 'O' ? 'OFF' : 'WORK', notes: 'Roster ORF | Team ' + team + ' | ' + user.position,
+        operatorNameSnapshot: user.name, operatorEmployeeIdSnapshot: user.employeeId,
+        operatorTeamSnapshot: team, operatorPositionSnapshot: user.position, sourceShiftLabel: displayCode(code),
+        importSourceKey: 'ORF_ANNUAL_2027:' + user.id + ':' + date,
       });
     }
   }
-  if (!rowsToCreate.length) throw new Error('Pola jadwal tidak menghasilkan entri. Tidak ada data yang disimpan.');
-  const locationCount = await prisma.location.count({ where: { id: { in: Array.from(locationIds) } } });
-  if (locationCount !== locationIds.size) throw new Error('Lokasi pada pola sumber tidak lengkap. Jadwal tidak dibuat.');
+  if (entries.length !== preview.expectedRows || new Set(entries.map((entry) => entry.userId + ':' + entry.date)).size !== entries.length) throw new Error('Validasi jumlah atau duplikasi jadwal gagal. Tidak ada jadwal yang disimpan.');
 
   await prisma.$transaction(async (tx) => {
-    const existing = await tx.schedule.count({ where: { date: { gte: `${targetYear}-01-01`, lt: `${targetYear + 1}-01-01` } } });
-    if (existing) throw new Error(`Jadwal ${targetYear} sudah dibuat. Tidak ada data yang diubah.`);
-    for (let index = 0; index < rowsToCreate.length; index += 500) {
-      await tx.schedule.createMany({ data: rowsToCreate.slice(index, index + 500) });
-    }
-    await recordAuditLog({
-      userId: actorId,
-      action: 'GENERATE_ANNUAL_OPERATOR_ROSTER',
-      entity: 'Schedule',
-      entityId: String(targetYear),
-      metadata: { sourceYear, targetYear, created: rowsToCreate.length, mappedOperators: preview.operators.length },
+    const targetCount = await tx.schedule.count({ where: { date: { gte: '2027-01-01', lt: '2028-01-01' } } });
+    if (targetCount) throw new Error('Tahun 2027 sudah berisi jadwal. Tidak ada data yang ditimpa.');
+    const currentUsers = await tx.user.findMany({ where: { id: { in: activeUsers.map((user) => user.id) }, role: 'OPERATOR', isActive: true }, select: { id: true } });
+    if (currentUsers.length !== activeUsers.length) throw new Error('Daftar Operator aktif berubah setelah preview. Muat ulang sebelum menyimpan.');
+    for (let index = 0; index < entries.length; index += 400) await tx.schedule.createMany({ data: entries.slice(index, index + 400) });
+    const audit = await recordAuditLog({
+      userId: actorId, action: 'GENERATE_OPERATOR_ROSTER_2027', entity: 'Schedule', entityId: '2027',
+      metadata: { sourceYear: SOURCE_YEAR, targetYear: TARGET_YEAR, created: entries.length, cycle: '4 Pg / 4 Mlm / 4 Off', phaseByTeam: Object.fromEntries(phaseByTeam), operatorCount: activeUsers.length },
     }, tx);
-  }, { timeout: 60_000 });
-  return { created: rowsToCreate.length, sourceYear, targetYear };
+    if (!audit) throw new Error('Gagal mencatat audit generate; seluruh jadwal dibatalkan.');
+  }, { maxWait: 10000, timeout: 60000 });
+  return { created: entries.length, targetYear: TARGET_YEAR };
 }

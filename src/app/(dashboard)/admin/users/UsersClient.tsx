@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState, useTransition } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Trash2, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
+import { AlertTriangle, Archive, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { KpiCard } from '@/components/dashboard/KpiCard';
@@ -268,7 +268,7 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     startTransition(async () => {
       const result = await deleteAdminUserAction(deleteUser.id);
       if (result.success) {
-        toast.success('Akun berhasil dihapus');
+        toast.success('alreadyArchived' in result && result.alreadyArchived ? 'Akun sudah diarsipkan.' : `Akun @${deleteUser.username} diarsipkan. Riwayat tetap tersimpan.`);
         setDeleteUser(null);
       } else {
         toast.error(result.error || 'Gagal menghapus akun.');
@@ -461,14 +461,14 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
                       >
                         <Power className="h-3.5 w-3.5" />
                       </button>
-                      {user.role !== 'ADMIN' && (
+                      {user.role !== 'ADMIN' && user.isActive && (
                         <button
                           type="button"
                           onClick={() => setDeleteUser(user)}
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-                          title="Hapus Akun"
+                          title="Arsipkan Akun"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Archive className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
@@ -548,13 +548,13 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
                 >
                   {u.isActive ? 'Nonaktif' : 'Aktif'}
                 </button>
-                {u.role !== 'ADMIN' && (
+                {u.role !== 'ADMIN' && u.isActive && (
                   <button
                     type="button"
                     onClick={() => setDeleteUser(u)}
-                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold text-[11px]"
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold text-[11px]"
                   >
-                    Hapus
+                    Arsipkan
                   </button>
                 )}
               </div>
@@ -830,8 +830,8 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
       <Modal
         open={Boolean(deleteUser)}
         onClose={() => setDeleteUser(null)}
-        title="Konfirmasi Hapus Akun"
-        eyebrow="DANGER ZONE"
+        title="Arsipkan Akun"
+        eyebrow="AKSES DINONAKTIFKAN"
         size="sm"
         footer={
           <div className="flex justify-end gap-2">
@@ -848,7 +848,7 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
               disabled={pending}
               className="rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
             >
-              {pending ? 'Menghapus...' : 'Ya, Hapus Akun'}
+              {pending ? 'Mengarsipkan...' : 'Ya, Arsipkan Akun'}
             </button>
           </div>
         }
@@ -856,8 +856,8 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         <div className="flex items-start gap-2.5">
           <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
           <p className="text-xs text-slate-600 leading-relaxed">
-            Akun <strong className="text-[#0F315A]">{deleteUser?.name}</strong> (@{deleteUser?.username}, ID karyawan {deleteUser?.employeeId}) akan dihapus permanen dan tidak dapat digunakan untuk login.
-            Data historis yang sudah memiliki snapshot akan tetap tersimpan dengan identitas pembuatnya.
+            Akun <strong className="text-[#0F315A]">{deleteUser?.name}</strong> (@{deleteUser?.username}, ID karyawan {deleteUser?.employeeId}) akan dinonaktifkan sehingga tidak dapat login. Akun dan seluruh data operasional tetap tersimpan, termasuk jadwal, absensi, cuti/izin, persetujuan, dan aktivitas.
+            Admin dapat memulihkan akses dari tombol Aktifkan pada daftar akun nonaktif.
           </p>
         </div>
       </Modal>

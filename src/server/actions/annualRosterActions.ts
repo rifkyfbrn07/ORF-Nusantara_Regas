@@ -2,28 +2,25 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireRole } from '@/lib/auth/session';
-import { generateAnnualRoster, previewAnnualRoster } from '@/server/services/annualRosterService';
+import { generateAnnualRoster, previewAnnualRoster, type RosterTeam } from '@/server/services/annualRosterService';
 
-function validateYears(sourceYear: number, targetYear: number) {
-  return Number.isInteger(sourceYear) && Number.isInteger(targetYear) && sourceYear >= 2020 && targetYear <= 2100 && targetYear >= 2020 && sourceYear <= 2100 && sourceYear !== targetYear;
-}
-
-export async function previewAnnualRosterAction(sourceYear: number, targetYear: number) {
+export async function previewAnnualRosterAction(sourceYear: number, targetYear: number, assignments: Record<string, RosterTeam | null>, month: number) {
   try {
     await requireRole(['ADMIN']);
-    if (!validateYears(sourceYear, targetYear)) return { success: false as const, error: 'Pilih tahun sumber dan tujuan yang berbeda (2020–2100).' };
-    return { success: true as const, preview: await previewAnnualRoster(sourceYear, targetYear) };
+    if (targetYear !== 2027 || sourceYear !== 2026) return { success: false as const, error: 'Jadwal 2027 hanya dapat dibuat dari sumber 2026.' };
+    if (!assignments || typeof assignments !== 'object' || Object.keys(assignments).length > 100 || !Number.isInteger(month) || month < 1 || month > 12) return { success: false as const, error: 'Data preview tidak valid.' };
+    return { success: true as const, preview: await previewAnnualRoster(sourceYear, targetYear, assignments, month) };
   } catch (error) {
     return { success: false as const, error: error instanceof Error ? error.message : 'Gagal memuat pola jadwal.' };
   }
 }
 
-export async function generateAnnualRosterAction(sourceYear: number, targetYear: number, mapping: Record<string, string>) {
+export async function generateAnnualRosterAction(sourceYear: number, targetYear: number, assignments: Record<string, RosterTeam | null>) {
   try {
     const admin = await requireRole(['ADMIN']);
-    if (!validateYears(sourceYear, targetYear)) return { success: false as const, error: 'Pilih tahun sumber dan tujuan yang berbeda (2020–2100).' };
-    if (!mapping || typeof mapping !== 'object' || Object.keys(mapping).length > 100) return { success: false as const, error: 'Pemetaan operator tidak valid.' };
-    const result = await generateAnnualRoster(sourceYear, targetYear, mapping, admin.id);
+    if (sourceYear !== 2026 || targetYear !== 2027) return { success: false as const, error: 'Jadwal 2027 hanya dapat dibuat dari sumber 2026.' };
+    if (!assignments || typeof assignments !== 'object' || Object.keys(assignments).length > 100) return { success: false as const, error: 'Pemetaan tim operator tidak valid.' };
+    const result = await generateAnnualRoster(assignments, admin.id);
     revalidatePath('/manager/jadwal-operator');
     revalidatePath('/operator/jadwal-saya');
     revalidatePath('/operator/roster');

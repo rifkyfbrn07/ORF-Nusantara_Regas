@@ -238,7 +238,7 @@ export async function getRosterMonth(options: {
     where: {
       date: dateWhere,
       shift: { code: { in: [...ORF_ROSTER_DISPLAY_CODES] } },
-      OR: [{ user: { isActive: true } }, { userId: null }],
+      OR: [{ user: { isActive: true } }, { userId: null }, { operatorNameSnapshot: { not: null } }],
     },
     include: {
       shift: true,

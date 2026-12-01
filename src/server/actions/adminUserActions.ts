@@ -301,61 +301,42 @@ export async function setStandardInitialPasswordAction(input: { password: string
 export async function deleteAdminUserAction(id: string) {
   try {
     const admin = await requireAdmin();
-    if (id === admin.id) return { success: false, error: 'Anda tidak dapat menghapus akun sendiri.' };
+    if (id === admin.id) return { success: false, error: 'Anda tidak dapat mengarsipkan akun sendiri.' };
     const result = await prisma.$transaction(async (tx) => {
-      // Prevent concurrent inserts from attaching new history while the preflight runs.
+      // Lock the account so concurrent updates cannot race the archive operation.
       await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`;
       const target = await tx.user.findUnique({
         where: { id },
         select: { id: true, isActive: true, email: true, username: true, name: true, role: true, employeeId: true },
       });
       if (!target) return { success: false as const, error: 'Akun tidak ditemukan.' };
-      if (target.role === 'ADMIN') return { success: false as const, error: 'ADMIN utama tidak boleh dihapus.' };
+      if (target.role === 'ADMIN') return { success: false as const, error: 'ADMIN utama tidak boleh diarsipkan.' };
+      if (!target.isActive) return { success: true as const, archived: true, alreadyArchived: true, user: { id: target.id, username: target.username, name: target.name } };
 
-      const scheduleIds = await tx.schedule.findMany({ where: { userId: id }, select: { id: true } });
       const blockers = await getUserDeletionBlockers(id, tx);
-      if (blockers.length > 0) {
-        return {
-          success: false as const,
-          error: 'Akun belum dapat dihapus karena masih terhubung dengan data operasional yang belum memiliki mekanisme arsip aman.',
-        };
-      }
-
-      await tx.user.delete({ where: { id: target.id } });
-      const preservedScheduleCount = scheduleIds.length
-        ? await tx.schedule.count({
-            where: {
-              id: { in: scheduleIds.map(({ id: scheduleId }) => scheduleId) },
-              userId: null,
-              operatorNameSnapshot: target.name,
-              operatorEmployeeIdSnapshot: target.employeeId,
-            },
-          })
-        : 0;
-      if (preservedScheduleCount !== scheduleIds.length) {
-        throw new Error(`Penghapusan dibatalkan: arsip jadwal tidak lengkap (${preservedScheduleCount}/${scheduleIds.length}).`);
-      }
+      const scheduleCount = await tx.schedule.count({ where: { userId: id } });
+      // Do not null foreign keys or cascade-delete any history. Login is denied by
+      // isActive, and the same action can reactivate the original account later.
+      await tx.user.update({ where: { id: target.id }, data: { isActive: false } });
       const auditLog = await recordAuditLog({
         userId: admin.id,
-        action: 'ADMIN_DELETE_USER',
+        action: 'ADMIN_ARCHIVE_USER',
         entity: 'User',
         entityId: target.id,
         metadata: {
-          mode: 'hard-delete', username: target.username, email: target.email, name: target.name,
-          wasActive: target.isActive, archivedScheduleCount: preservedScheduleCount,
+          mode: 'soft-archive', username: target.username, email: target.email, name: target.name,
+          employeeId: target.employeeId, role: target.role, schedulesRetained: scheduleCount,
+          relatedOperationalData: blockers,
         },
       }, tx);
-      if (!auditLog) throw new Error('Gagal mencatat audit penghapusan akun.');
-      return { success: true as const, user: { id: target.id, username: target.username, name: target.name } };
+      if (!auditLog) throw new Error('Gagal mencatat audit arsip akun.');
+      return { success: true as const, archived: true, alreadyArchived: false, user: { id: target.id, username: target.username, name: target.name } };
     }, { maxWait: 10000, timeout: 30000 });
     if (!result.success) return result;
     userPaths();
     return result;
   } catch (error) {
-    console.error('Failed to delete admin user:', error);
-    if (error instanceof Error && error.message.startsWith('Penghapusan dibatalkan:')) {
-      return { success: false, error: error.message };
-    }
-    return { success: false, error: 'Gagal menghapus akun. Tidak ada perubahan yang disimpan.' };
+    console.error('Failed to archive admin user:', error);
+    return { success: false, error: 'Gagal mengarsipkan akun. Tidak ada perubahan yang disimpan.' };
   }
 }
