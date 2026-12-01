@@ -175,7 +175,7 @@ async function main() {
     const scenarioRows: RosterPlanEntryWrite[] = [];
     for (const row of batchRows) {
       if (row.planKey !== 'STANDARD') {
-        scenarioRows.push(row);
+        scenarioRows.push({ ...row, planKey: row.planKey as 'TA2026' | 'RAFI' });
         continue;
       }
       const user = exactUsers.get(normalizeName(row.operatorName));

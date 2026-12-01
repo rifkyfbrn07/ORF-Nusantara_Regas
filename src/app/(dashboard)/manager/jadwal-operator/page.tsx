@@ -4,6 +4,7 @@ import { getOperatorRosterPlanMonth, getRosterMonth, RosterShiftKey } from '@/se
 import { JadwalOperatorClient } from './JadwalOperatorClient';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { OperatorRosterImportButton } from './OperatorRosterImportButton';
+import { AnnualRosterGeneratorButton } from './AnnualRosterGeneratorButton';
 
 interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -50,7 +51,7 @@ export default async function ManagerJadwalOperatorPage({ searchParams }: PagePr
         eyebrow="ORF MUARA KARANG"
         title="Jadwal Operator"
         description="Roster bulanan operator ORF Muara Karang — Pg (07.00 - 19.00), Mlm (19.00 - 07.00), Off (Libur). Terintegrasi dengan Shift, Attendance, dan Monitoring Manpower."
-        action={session.role === 'ADMIN' ? <OperatorRosterImportButton /> : undefined}
+        action={session.role === 'ADMIN' ? <div className="flex flex-wrap items-center gap-2"><AnnualRosterGeneratorButton /><OperatorRosterImportButton /></div> : undefined}
       />
 
       <JadwalOperatorClient
