@@ -20,6 +20,7 @@ import { getIndonesianHolidayCalendar } from './indonesianHolidayService';
  */
 
 export const ORF_SHIFT_CODES = ['ORF_PAGI', 'ORF_MALAM', 'ORF_OFF'] as const;
+const ORF_ROSTER_DISPLAY_CODES = [...ORF_SHIFT_CODES, 'ORF_OTHER'] as const;
 
 export type RosterShiftKey = 'PAGI' | 'MALAM' | 'OFF';
 
@@ -30,6 +31,7 @@ export interface RosterDayCell {
   shiftKey: RosterShiftKey | null; // null jika bukan shift roster ORF
   shiftCode: string | null;
   shiftName: string | null;
+  sourceShiftLabel: string | null;
   startTime: string | null;
   endTime: string | null;
   status: ScheduleStatus;
@@ -123,22 +125,24 @@ function pad2(n: number): string {
 /** Parse notes roster terstruktur: "Roster ORF | Team A | DCS | HSSE Marshall" */
 function parseRosterNotes(notes: string | null): {
   isRoster: boolean;
+  team: string | null;
   positionSuffix: string | null;
   hsseMarshall: boolean;
 } {
-  if (!notes) return { isRoster: false, positionSuffix: null, hsseMarshall: false };
+  if (!notes) return { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
   const segments = notes.split(' | ').map((s) => s.trim());
   if (segments[0] !== 'Roster ORF') {
-    return { isRoster: false, positionSuffix: null, hsseMarshall: false };
+    return { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
   }
+  let team: string | null = null;
   let positionSuffix: string | null = null;
   let hsseMarshall = false;
   for (const seg of segments.slice(1)) {
-    if (/^Team [A-Z]$/.test(seg)) continue;
+    if (/^Team .+$/.test(seg)) team = seg.slice(5).trim();
     else if (seg === 'HSSE Marshall') hsseMarshall = true;
     else if (seg) positionSuffix = seg;
   }
-  return { isRoster: true, positionSuffix, hsseMarshall };
+  return { isRoster: true, team, positionSuffix, hsseMarshall };
 }
 
 function shiftKeyOf(code: string): RosterShiftKey | null {
@@ -233,8 +237,8 @@ export async function getRosterMonth(options: {
   const schedules = await prisma.schedule.findMany({
     where: {
       date: dateWhere,
-      shift: { code: { in: [...ORF_SHIFT_CODES] } },
-      user: { isActive: true },
+      shift: { code: { in: [...ORF_ROSTER_DISPLAY_CODES] } },
+      OR: [{ user: { isActive: true } }, { userId: null }],
     },
     include: {
       shift: true,
@@ -245,8 +249,20 @@ export async function getRosterMonth(options: {
 
   // Distinct operator (urut employeeId = urut dokumen)
   const userMap = new Map<string, NonNullable<(typeof schedules)[number]['user']>>();
+  const snapshotMap = new Map<string, { id: string; name: string; employeeId: string; position: string; phone: null; team: string | null }>();
   for (const s of schedules) {
     if (s.user) userMap.set(s.user.id, s.user);
+    else if (s.operatorNameSnapshot) {
+      const key = s.operatorNameSnapshot.trim().toLocaleLowerCase('id');
+      if (!snapshotMap.has(key)) snapshotMap.set(key, {
+        id: `snapshot:${key}`,
+        name: s.operatorNameSnapshot,
+        employeeId: s.operatorEmployeeIdSnapshot ?? `ROSTER-${snapshotMap.size + 1}`,
+        position: s.operatorPositionSnapshot ?? '',
+        phone: null,
+        team: s.operatorTeamSnapshot,
+      });
+    }
   }
 
   // Roster penuh (opsional): sertakan SELURUH operator aktif — termasuk yang
@@ -263,19 +279,22 @@ export async function getRosterMonth(options: {
   }
 
   const operators = Array.from(userMap.values()).sort((a, b) =>
-    a.employeeId.localeCompare(b.employeeId)
+    (a.team ?? 'Z').localeCompare(b.team ?? 'Z') || a.employeeId.localeCompare(b.employeeId)
   );
 
+  const allRosterPeople = [...operators, ...Array.from(snapshotMap.values())].sort((a, b) =>
+    (a.team ?? 'Z').localeCompare(b.team ?? 'Z') || a.employeeId.localeCompare(b.employeeId)
+  );
   const filteredOperators = options.operatorFilter
-    ? operators.filter((op) => op.id === options.operatorFilter)
-    : operators;
+    ? allRosterPeople.filter((op) => op.id === options.operatorFilter)
+    : allRosterPeople;
 
   const rows = (
     await Promise.all(
       filteredOperators.map((op) =>
         buildOperatorRow({
           user: op,
-          schedules: schedules.filter((s) => s.user?.id === op.id),
+          schedules: schedules.filter((s) => (s.user?.id ?? (s.operatorNameSnapshot ? `snapshot:${s.operatorNameSnapshot.trim().toLocaleLowerCase('id')}` : null)) === op.id),
           daysInMonth,
           year,
           month,
@@ -288,7 +307,8 @@ export async function getRosterMonth(options: {
         })
       )
     )
-  ).filter((r): r is RosterOperatorRow => r !== null);
+  ).filter((r): r is RosterOperatorRow => r !== null)
+    .sort((a, b) => (a.team ?? 'Z').localeCompare(b.team ?? 'Z') || a.employeeId.localeCompare(b.employeeId) || a.name.localeCompare(b.name));
 
   // Coverage harian (hitungan jadwal per shift) — sebelum filter shift agar
   // coverage tetap menggambarkan roster penuh.
@@ -322,7 +342,7 @@ export async function getRosterMonth(options: {
       izin: 0,
       off: 0,
     };
-    for (const op of filteredOperators) {
+    for (const op of filteredOperators.filter((person) => !person.id.startsWith('snapshot:'))) {
       const ws = await getOperatorWorkStatus(op.id, today);
       switch (ws.status) {
         case AttendanceStatus.HADIR:
@@ -387,7 +407,7 @@ export async function getRosterMonth(options: {
  */
 export async function getAvailableRosterMonths(): Promise<{ year: number; month: number }[]> {
   const schedules = await prisma.schedule.findMany({
-    where: { shift: { code: { in: [...ORF_SHIFT_CODES] } } },
+    where: { shift: { code: { in: [...ORF_ROSTER_DISPLAY_CODES] } } },
     select: { date: true },
     distinct: ['date'],
   });
@@ -401,6 +421,98 @@ export async function getAvailableRosterMonths(): Promise<{ year: number; month:
     .sort((a, b) => a.year - b.year || a.month - b.month);
 }
 
+/** Read-only roster view for overlapping TA / RAFI plans kept outside live shifts. */
+export async function getOperatorRosterPlanMonth(planKey: 'TA2026' | 'RAFI', year: number, month: number): Promise<RosterMonthData> {
+  if (month < 1 || month > 12) throw new Error('Bulan tidak valid.');
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const monthStart = `${year}-${pad2(month)}-01`;
+  const monthEnd = `${year}-${pad2(month)}-${pad2(daysInMonth)}`;
+  const [entries, allDates, holidayCalendar] = await Promise.all([
+    prisma.operatorRosterPlanEntry.findMany({
+      where: { planKey, date: { gte: monthStart, lte: monthEnd } },
+      orderBy: [{ team: 'asc' }, { sourceRow: 'asc' }, { date: 'asc' }],
+    }),
+    prisma.operatorRosterPlanEntry.findMany({ where: { planKey }, select: { date: true }, distinct: ['date'] }),
+    getIndonesianHolidayCalendar(year),
+  ]);
+  const holidayNames = holidayCalendar.holidays;
+  const availableMonths = Array.from(new Set(allDates.map(({ date }) => date.slice(0, 7))))
+    .map((key) => ({ year: Number(key.slice(0, 4)), month: Number(key.slice(5, 7)) }))
+    .sort((a, b) => a.year - b.year || a.month - b.month);
+  const grouped = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const key = `${entry.sourceTab}:${entry.sourceRow}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), entry]);
+  }
+  const operators: RosterOperatorRow[] = Array.from(grouped.entries()).map(([key, rows]) => {
+    const first = rows[0];
+    const rowByDate = new Map(rows.map((item) => [item.date, item]));
+    const counts = { pagi: 0, malam: 0, off: 0 };
+    const days = Array.from({ length: daysInMonth }, (_, index): RosterDayCell => {
+      const day = index + 1;
+      const date = `${year}-${pad2(month)}-${pad2(day)}`;
+      const record = rowByDate.get(date);
+      const code = record?.shiftCode ?? null;
+      const normalized = code?.trim().toLocaleLowerCase('id') ?? '';
+      const shiftKey: RosterShiftKey | null = /^(pg|pagi)(\s*\/.*)?$/.test(normalized)
+        ? 'PAGI'
+        : /^(mlm|malam)$/.test(normalized)
+          ? 'MALAM'
+          : /^(off|óff|libur)$/.test(normalized)
+            ? 'OFF'
+            : null;
+      if (shiftKey === 'PAGI') counts.pagi++;
+      if (shiftKey === 'MALAM') counts.malam++;
+      if (shiftKey === 'OFF') counts.off++;
+      const isDefaultCode = code === 'Pg' || code === 'Mlm' || code === 'Off';
+      return {
+        date, day, weekday: weekdayOf(date), shiftKey,
+        shiftCode: code ? (shiftKey ? `ORF_${shiftKey}` : 'ORF_OTHER') : null,
+        shiftName: code,
+        sourceShiftLabel: code && !isDefaultCode ? code : null,
+        startTime: shiftKey === 'PAGI' ? '07:00' : shiftKey === 'MALAM' ? '19:00' : null,
+        endTime: shiftKey === 'PAGI' ? '19:00' : shiftKey === 'MALAM' ? '07:00' : null,
+        status: shiftKey === 'OFF' ? ScheduleStatus.OFF : ScheduleStatus.WORK,
+        notes: null,
+        isHoliday: Boolean(holidayNames[date]),
+        holidayName: holidayNames[date] ?? null,
+        isToday: date === formatJakartaDate(),
+      };
+    });
+    return {
+      id: `${planKey}:${key}`,
+      name: first.operatorName,
+      employeeId: '',
+      position: first.position ?? '',
+      phone: null,
+      team: first.team,
+      isTeamLead: /lead operator/i.test(first.position ?? ''),
+      positionSuffix: first.position,
+      hsseMarshall: first.operatorName.includes('*'),
+      todayStatus: null,
+      days,
+      counts,
+    };
+  });
+  const coverage = Array.from({ length: daysInMonth }, (_, index): RosterDayCoverage => {
+    const day = index + 1;
+    const date = `${year}-${pad2(month)}-${pad2(day)}`;
+    return {
+      date, day, weekday: weekdayOf(date),
+      pagi: operators.filter((op) => op.days[index].shiftKey === 'PAGI').length,
+      malam: operators.filter((op) => op.days[index].shiftKey === 'MALAM').length,
+      off: operators.filter((op) => op.days[index].shiftKey === 'OFF').length,
+      isHoliday: Boolean(holidayNames[date]), holidayName: holidayNames[date] ?? null,
+      isToday: date === formatJakartaDate(),
+    };
+  });
+  return {
+    year, month, monthLabel: `${MONTH_NAMES_ID[month - 1]} ${year}`, daysInMonth,
+    availableMonths, operators, coverage, todaySummary: null, shiftRequirements: [],
+    nationalHolidays: holidayNames, holidayCalendarError: holidayCalendar.error,
+  };
+}
+
 interface BuildRowParams {
   user: { id: string; name: string; employeeId: string; position: string; phone: string | null; team: string | null };
   schedules: {
@@ -408,6 +520,7 @@ interface BuildRowParams {
     status: ScheduleStatus;
     notes: string | null;
     shift: { code: string; name: string; startTime: string; endTime: string };
+    sourceShiftLabel: string | null;
   }[];
   daysInMonth: number;
   year: number;
@@ -426,7 +539,7 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
   // Metadata non-identitas roster tetap dibaca dari notes jadwal.
   const meta = schedules
     .map((s) => parseRosterNotes(s.notes))
-    .find((m) => m.isRoster) || { isRoster: false, positionSuffix: null, hsseMarshall: false };
+    .find((m) => m.isRoster) || { isRoster: false, team: null, positionSuffix: null, hsseMarshall: false };
 
   const scheduleByDate = new Map(schedules.map((s) => [s.date, s]));
   const counts = { pagi: 0, malam: 0, off: 0 };
@@ -448,7 +561,8 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
         weekday: weekdayOf(date),
         shiftKey: null,
         shiftCode: s?.shift.code ?? null,
-        shiftName: s?.shift.name ?? null,
+        shiftName: s?.sourceShiftLabel ?? s?.shift.name ?? null,
+        sourceShiftLabel: null,
         startTime: s?.shift.startTime ?? null,
         endTime: s?.shift.endTime ?? null,
         status: s?.status ?? ScheduleStatus.OFF,
@@ -466,7 +580,8 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
       weekday: weekdayOf(date),
       shiftKey: key,
       shiftCode: s?.shift.code ?? null,
-      shiftName: s?.shift.name ?? null,
+      shiftName: s?.sourceShiftLabel ?? s?.shift.name ?? null,
+      sourceShiftLabel: s?.sourceShiftLabel ?? null,
       startTime: s?.shift.startTime ?? null,
       endTime: s?.shift.endTime ?? null,
       status: s?.status ?? ScheduleStatus.OFF,
@@ -478,7 +593,7 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
   }
 
   let todayStatus: RosterOperatorRow['todayStatus'] = null;
-  if (params.includeTodayStatus) {
+  if (params.includeTodayStatus && !user.id.startsWith('snapshot:')) {
     const ws = await getOperatorWorkStatus(user.id, today);
     todayStatus = { status: ws.status, statusLabel: ws.statusLabel };
   }
@@ -491,7 +606,7 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
     // PRIVACY: contact person hanya di-serialize untuk MANAGER/ADMIN
     // (keputusan otorisasi dibuat server-side oleh halaman pemanggil).
     phone: params.includeContacts ? user.phone : null,
-    team: user.team?.trim() || null,
+    team: meta.team || user.team?.trim() || null,
     isTeamLead: params.teamLeadUserIds.has(user.id),
     positionSuffix: meta.positionSuffix,
     hsseMarshall: meta.hsseMarshall,

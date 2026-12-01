@@ -2,7 +2,7 @@ import React from 'react';
 import { requireAuth } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { getFinalScheduleStates, getApprovedLeaveOverlay } from '@/server/services/workStatisticsService';
-import { getRosterMonth } from '@/server/services/rosterService';
+import { getOperatorRosterPlanMonth, getRosterMonth } from '@/server/services/rosterService';
 import { JadwalSayaClient } from './JadwalSayaClient';
 
 interface PageProps {
@@ -29,6 +29,7 @@ export default async function OperatorJadwalSayaPage({ searchParams }: PageProps
     typeof params.month === 'string' ? Number(params.month) : NaN,
     1, 12, now.getMonth() + 1
   );
+  const rosterPlan = typeof params.plan === 'string' && ['TA2026', 'RAFI'].includes(params.plan) ? params.plan as 'TA2026' | 'RAFI' : 'STANDARD';
 
   const daysInMonth = new Date(year, month, 0).getDate();
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
@@ -51,26 +52,29 @@ export default async function OperatorJadwalSayaPage({ searchParams }: PageProps
   // (semua operator), plus daftar operator aktif untuk pencarian nama/
   // username/employeeId dan overlay cuti/izin/sakit APPROVED yang konsisten
   // dengan engine statistik (workStatisticsService).
-  const [allOperatorUsers, allRoster] = await Promise.all([
+  const [activeOperatorUsers, allRoster] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'OPERATOR', isActive: true },
       select: { id: true, name: true, username: true, employeeId: true, position: true },
       orderBy: { employeeId: 'asc' },
     }),
-    getRosterMonth({
-      year,
-      month,
-      includeContacts: false,
-      includeTodayStatus: false,
-    }),
+    rosterPlan === 'STANDARD'
+      ? getRosterMonth({ year, month, includeContacts: false, includeTodayStatus: false })
+      : getOperatorRosterPlanMonth(rosterPlan, year, month),
   ]);
 
   const leaveOverlay = await getApprovedLeaveOverlay(
-    allOperatorUsers.map((u) => u.id),
+    rosterPlan === 'STANDARD' ? activeOperatorUsers.map((u) => u.id) : [],
     monthStart,
     monthEnd
   );
   const leaveOverlayPlain = Object.fromEntries(leaveOverlay);
+  const rosterOnlyPeople = allRoster.operators
+    .filter((row) => !activeOperatorUsers.some((user) => user.id === row.id))
+    .map((row) => ({ id: row.id, name: row.name, username: null, employeeId: row.employeeId, position: row.position }));
+  const allOperatorUsers = rosterPlan === 'STANDARD'
+    ? [...activeOperatorUsers, ...rosterOnlyPeople]
+    : rosterOnlyPeople;
 
   return (
     <JadwalSayaClient
@@ -81,6 +85,7 @@ export default async function OperatorJadwalSayaPage({ searchParams }: PageProps
       allOperatorUsers={allOperatorUsers}
       allRosterOperators={allRoster.operators}
       leaveOverlay={leaveOverlayPlain}
+      rosterPlan={rosterPlan}
     />
   );
 }

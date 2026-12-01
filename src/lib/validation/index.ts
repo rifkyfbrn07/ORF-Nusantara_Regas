@@ -560,3 +560,14 @@ export const programKerjaSetRealizationSchema = z.object({
 });
 
 export type ProgramKerjaSetRealizationInput = z.infer<typeof programKerjaSetRealizationSchema>;
+
+export const programKerjaMonthlySaveSchema = z.object({
+  programId: z.string().min(1),
+  year: z.number().int().min(2020).max(2100),
+  month: z.number().int().min(1).max(12),
+  plan: z.number().int().min(0).max(999999).nullable(),
+  annualTarget: z.number().int().min(0).max(999999).nullable(),
+  realization: z.number().int().min(0).max(999999),
+  description: z.string().trim().max(1000).optional(),
+});
+export type ProgramKerjaMonthlySaveInput = z.infer<typeof programKerjaMonthlySaveSchema>;

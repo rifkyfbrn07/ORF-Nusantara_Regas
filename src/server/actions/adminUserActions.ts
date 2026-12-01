@@ -27,6 +27,10 @@ const userPaths = () => {
   revalidatePath('/operator/roster');
 };
 
+const OPERATOR_INITIAL_PASSWORD = 'Operator123!';
+const OPERATOR_PASSWORD_POLICY_KEY = 'operatorInitialPasswordPolicyVersion';
+const OPERATOR_PASSWORD_POLICY_VERSION = '2026-11-26-v1';
+
 async function usernameIsTaken(username: string, excludeUserId?: string): Promise<boolean> {
   const existing = await prisma.user.findFirst({
     where: {
@@ -54,7 +58,9 @@ export async function createAdminUserAction(input: AdminUserCreateInput) {
       return { success: false, error: `Username @${username} sudah digunakan. Pilih username lain.` };
     }
 
-    const standardPassword = await prisma.systemSetting.findUnique({ where: { key: 'initialPasswordHash' }, select: { value: true } });
+    const operatorPasswordHash = data.role === 'OPERATOR'
+      ? await bcrypt.hash(OPERATOR_INITIAL_PASSWORD, 12)
+      : await bcrypt.hash(password, 12);
     const user = await prisma.user.create({
       data: {
         name: data.name.trim(),
@@ -68,8 +74,8 @@ export async function createAdminUserAction(input: AdminUserCreateInput) {
         team: data.team?.trim().toUpperCase() || null,
         phone: data.phone?.trim() || null,
         avatarUrl: data.avatarUrl || null,
-        passwordHash: standardPassword?.value || await bcrypt.hash(password, 12),
-        mustChangePassword: true,
+        passwordHash: operatorPasswordHash,
+        mustChangePassword: data.role === 'OPERATOR',
       },
     });
 
@@ -258,21 +264,29 @@ export async function resetAdminUserPasswordAction(input: { id: string; password
 export async function setStandardInitialPasswordAction(input: { password: string; confirmPassword: string }) {
   try {
     const admin = await requireAdmin();
-    if (input.password.length < 8) return { success: false, error: 'Kata sandi standar minimal 8 karakter.' };
-    if (input.password !== input.confirmPassword) return { success: false, error: 'Konfirmasi kata sandi tidak sama.' };
-    const passwordHash = await bcrypt.hash(input.password, 12);
+    if (input.password !== OPERATOR_INITIAL_PASSWORD || input.confirmPassword !== OPERATOR_INITIAL_PASSWORD) {
+      return { success: false, error: 'Password awal Operator sudah ditetapkan dan tidak dapat diubah dari fitur ini.' };
+    }
+    const passwordHash = await bcrypt.hash(OPERATOR_INITIAL_PASSWORD, 12);
     const affected = await prisma.$transaction(async (tx) => {
-      await tx.systemSetting.upsert({
-        where: { key: 'initialPasswordHash' },
-        create: { key: 'initialPasswordHash', value: passwordHash },
-        update: { value: passwordHash },
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('operator-initial-password-policy'))`;
+      const policy = await tx.systemSetting.findUnique({ where: { key: OPERATOR_PASSWORD_POLICY_KEY }, select: { value: true } });
+      // The first run initializes every Operator; later runs only retry accounts
+      // that still require their initial password, preserving private passwords.
+      const result = await tx.user.updateMany({
+        where: { role: 'OPERATOR', ...(policy?.value === OPERATOR_PASSWORD_POLICY_VERSION ? { mustChangePassword: true } : {}) },
+        data: { passwordHash, mustChangePassword: true },
       });
-      const result = await tx.user.updateMany({ data: { passwordHash, mustChangePassword: true } });
+      await tx.systemSetting.upsert({
+        where: { key: OPERATOR_PASSWORD_POLICY_KEY },
+        create: { key: OPERATOR_PASSWORD_POLICY_KEY, value: OPERATOR_PASSWORD_POLICY_VERSION },
+        update: { value: OPERATOR_PASSWORD_POLICY_VERSION },
+      });
       const audit = await recordAuditLog({
         userId: admin.id,
         action: 'ADMIN_SET_STANDARD_INITIAL_PASSWORD',
         entity: 'User',
-        metadata: { affectedAccounts: result.count },
+        metadata: { affectedAccounts: result.count, role: 'OPERATOR' },
       }, tx);
       if (!audit) throw new Error('Audit gagal.');
       return result.count;

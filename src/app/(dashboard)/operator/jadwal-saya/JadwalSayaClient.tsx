@@ -17,6 +17,7 @@ interface JadwalSayaClientProps {
   allOperatorUsers: { id: string; name: string; username: string | null; employeeId: string; position: string }[];
   allRosterOperators: RosterOperatorRow[];
   leaveOverlay: Record<string, 'CUTI' | 'IZIN' | 'SAKIT'>;
+  rosterPlan: 'STANDARD' | 'TA2026' | 'RAFI';
 }
 
 function prevMonth(year: number, month: number) {
@@ -34,14 +35,15 @@ export function JadwalSayaClient({
   allOperatorUsers,
   allRosterOperators,
   leaveOverlay,
+  rosterPlan,
 }: JadwalSayaClientProps) {
   const router = useRouter();
   const me = data.operators[0];
   const [view, setView] = React.useState<'table' | 'calendar' | 'list'>('table');
   const [activeTab, setActiveTab] = React.useState<'saya' | 'operator'>('saya');
 
-  function navigate(target: { year: number; month: number }) {
-    router.push(`/operator/jadwal-saya?year=${target.year}&month=${target.month}`);
+  function navigate(target: { year: number; month: number; plan?: 'STANDARD' | 'TA2026' | 'RAFI' }) {
+    router.push(`/operator/jadwal-saya?year=${target.year}&month=${target.month}&plan=${target.plan ?? rosterPlan}`);
   }
 
   const monthLabel = `${['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'][data.month - 1]} ${data.year}`;
@@ -213,6 +215,7 @@ export function JadwalSayaClient({
           rosterOperators={allRosterOperators}
           leaveOverlay={leaveOverlay}
           navigate={navigate}
+          rosterPlan={rosterPlan}
         />
       )}
     </div>
@@ -357,6 +360,7 @@ function JadwalOperatorPanel({
   rosterOperators,
   leaveOverlay,
   navigate,
+  rosterPlan,
 }: {
   year: number;
   month: number;
@@ -364,7 +368,8 @@ function JadwalOperatorPanel({
   operatorUsers: { id: string; name: string; username: string | null; employeeId: string; position: string }[];
   rosterOperators: RosterOperatorRow[];
   leaveOverlay: Record<string, 'CUTI' | 'IZIN' | 'SAKIT'>;
-  navigate: (target: { year: number; month: number }) => void;
+  navigate: (target: { year: number; month: number; plan?: 'STANDARD' | 'TA2026' | 'RAFI' }) => void;
+  rosterPlan: 'STANDARD' | 'TA2026' | 'RAFI';
 }) {
   const [query, setQuery] = React.useState('');
   const [shiftFilter, setShiftFilter] = React.useState<'ALL' | 'PAGI' | 'MALAM' | 'OFF'>('ALL');
@@ -414,7 +419,13 @@ const filtered = React.useMemo(() => {
             Read-only — Operator hanya dapat melihat jadwal, tidak dapat mengubah.
           </p>
         </div>
-        <div className="flex rounded-lg border border-[#CBD7E6] overflow-hidden shrink-0 self-start">
+        <div className="flex flex-wrap gap-2 items-center self-start">
+        <select className="field text-xs" value={rosterPlan} onChange={(e) => navigate({ year, month, plan: e.target.value as 'STANDARD' | 'TA2026' | 'RAFI' })} aria-label="Pilih jenis roster">
+          <option value="STANDARD">Roster Reguler</option>
+          <option value="TA2026">Jadwal TA 2026</option>
+          <option value="RAFI">Jadwal RAFI</option>
+        </select>
+        <div className="flex rounded-lg border border-[#CBD7E6] overflow-hidden shrink-0">
           <button onClick={() => navigate(prevMonth(year, month))} className="p-2 text-slate-500 hover:bg-slate-50 cursor-pointer" aria-label="Bulan Sebelumnya">
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -430,6 +441,7 @@ const filtered = React.useMemo(() => {
           <button onClick={() => navigate(nextMonth(year, month))} className="p-2 text-slate-500 hover:bg-slate-50 cursor-pointer" aria-label="Bulan Berikutnya">
             <ChevronRight className="h-4 w-4" />
           </button>
+        </div>
         </div>
       </div>
 

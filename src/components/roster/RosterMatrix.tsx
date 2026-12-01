@@ -13,6 +13,7 @@ function shiftCellClass(cell: RosterDayCell): string {
   if (cell.shiftKey === 'PAGI') return 'bg-[#EAF4FC] text-[#0066B3] border-[#BBDFF5]';
   if (cell.shiftKey === 'MALAM') return 'bg-[#0F315A] text-white border-[#0F315A]';
   if (cell.shiftKey === 'OFF') return 'bg-red-50 text-[#DC2626] border-red-200';
+  if (cell.sourceShiftLabel) return 'bg-violet-50 text-violet-800 border-violet-200';
   // Belum ada record jadwal untuk tanggal tsb ("belum dijadwalkan").
   if (cell.shiftCode === null) return 'bg-white text-slate-300 border-dashed border-slate-300';
   // Punya record jadwal tapi shift bukan roster ORF.
@@ -20,6 +21,7 @@ function shiftCellClass(cell: RosterDayCell): string {
 }
 
 function shiftShortLabel(cell: RosterDayCell): string {
+  if (cell.sourceShiftLabel) return cell.sourceShiftLabel;
   if (cell.shiftKey === 'PAGI') return 'Pg';
   if (cell.shiftKey === 'MALAM') return 'Mlm';
   if (cell.shiftKey === 'OFF') return 'Off';
@@ -28,6 +30,7 @@ function shiftShortLabel(cell: RosterDayCell): string {
 }
 
 function cellTitle(cell: RosterDayCell): string {
+  if (cell.sourceShiftLabel) return `${cell.date} — ${cell.sourceShiftLabel}`;
   if (cell.shiftKey === 'PAGI') return `${cell.date} — Shift Pagi (${cell.startTime ?? '?'}-${cell.endTime ?? '?'})`;
   if (cell.shiftKey === 'MALAM') return `${cell.date} — Shift Malam (${cell.startTime ?? '?'}-${cell.endTime ?? '?'})`;
   if (cell.shiftKey === 'OFF') return `${cell.date} — Libur`;
@@ -58,12 +61,12 @@ export function RosterMatrix({ operators, daysInMonth, showContacts, emptyLabel 
   return (
     <>
       {/* ============ DESKTOP: MATRIX TABLE ============ */}
-      <div className="hidden lg:block bg-white rounded-xl border border-[#DCE5EF] shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-separate border-spacing-0">
+      <div className="block bg-white rounded-xl border border-[#DCE5EF] shadow-xs overflow-hidden">
+        <div className="max-h-[72vh] overflow-auto">
+          <table className="w-full min-w-[1280px] text-left border-separate border-spacing-0">
             <thead>
               <tr>
-                <th className="sticky left-0 z-20 bg-[#EDF4FB] px-3 py-2.5 text-left border-b border-r border-[#DCE5EF] min-w-[230px]">
+                <th className="sticky top-0 left-0 z-30 bg-[#EDF4FB] px-3 py-2.5 text-left border-b border-r border-[#DCE5EF] min-w-[210px]">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Team</div>
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Nama Operator</div>
                 </th>
@@ -72,7 +75,7 @@ export function RosterMatrix({ operators, daysInMonth, showContacts, emptyLabel 
                   return (
                     <th
                       key={d}
-                      className={`px-0 py-1.5 text-center border-b border-[#DCE5EF] min-w-[34px] ${
+                      className={`sticky top-0 z-20 px-0 py-1.5 text-center border-b border-[#DCE5EF] min-w-[34px] ${
                         cell?.isToday ? 'bg-[#FEF3C7]' : cell?.isHoliday ? 'bg-red-50' : 'bg-[#EDF4FB]'
                       }`}
                     >
@@ -86,16 +89,16 @@ export function RosterMatrix({ operators, daysInMonth, showContacts, emptyLabel 
                   );
                 })}
                 {showContacts && (
-                  <th className="px-3 py-2.5 bg-[#EDF4FB] border-b border-[#DCE5EF] min-w-[110px]">
+                  <th className="sticky top-0 z-20 px-3 py-2.5 bg-[#EDF4FB] border-b border-[#DCE5EF] min-w-[110px]">
                     <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Contact</div>
                   </th>
                 )}
               </tr>
             </thead>
             <tbody>
-              {operators.map((op) => (
+              {operators.map((op, index) => (
                 <tr key={op.id} className="group">
-                  <td className="sticky left-0 z-10 bg-white group-hover:bg-[#F8FBFE] px-3 py-2 border-b border-r border-[#EDF2F7]">
+                  <td className={`sticky left-0 z-10 bg-white group-hover:bg-[#F8FBFE] px-3 py-2 border-b border-r border-[#EDF2F7] ${index > 0 && operators[index - 1].team !== op.team ? 'border-t-2 border-t-[#9CB8D2]' : ''}`}>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] font-black text-white bg-[#0B3568] rounded px-1 py-0.5 leading-none">
                         {op.team || '·'}
@@ -122,7 +125,7 @@ export function RosterMatrix({ operators, daysInMonth, showContacts, emptyLabel 
                   {dayHeaders.map((d) => {
                     const cell = op.days[d - 1];
                     return (
-                      <td key={d} className="px-0 py-1 border-b border-[#EDF2F7] text-center">
+                    <td key={d} className={`px-0 py-1 border-b border-[#EDF2F7] text-center ${cell?.sourceShiftLabel ? 'min-w-[88px]' : ''} ${index > 0 && operators[index - 1].team !== op.team ? 'border-t-2 border-t-[#9CB8D2]' : ''}`}>
                         <div className="flex justify-center">
                           <span
                             className={`inline-flex items-center justify-center w-7 h-6 rounded-md border text-[9.5px] font-black ${shiftCellClass(cell)} ${
@@ -153,7 +156,7 @@ export function RosterMatrix({ operators, daysInMonth, showContacts, emptyLabel 
           </table>
         </div>
       </div>
-      <div className="lg:hidden space-y-3">
+      <div className="hidden space-y-3">
         {operators.map((op) => (
           <div key={op.id} className="bg-white rounded-xl border border-[#DCE5EF] shadow-xs overflow-hidden">
             <div className="px-4 py-3 border-b border-[#EDF2F7] bg-[#FBFDFE] flex items-start justify-between gap-2">

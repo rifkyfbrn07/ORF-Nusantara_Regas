@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, ChevronRight, CalendarDays, ShieldCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CalendarDays, Download, Search, ShieldCheck } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import type { RosterMonthData, RosterShiftKey } from '@/server/services/rosterService';
 import { RosterMatrix } from '@/components/roster/RosterMatrix';
 import { RosterCalendarView } from '@/components/roster/RosterCalendarView';
@@ -11,6 +12,7 @@ interface JadwalOperatorClientProps {
   data: RosterMonthData;
   monthNames: string[];
   showContacts: boolean;
+  rosterPlan: 'STANDARD' | 'TA2026' | 'RAFI';
 }
 
 const STATUS_CHIP_STYLES: Record<string, string> = {
@@ -31,28 +33,59 @@ function nextMonth(year: number, month: number) {
   return month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
 }
 
-export function JadwalOperatorClient({ data, monthNames, showContacts }: JadwalOperatorClientProps) {
+export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPlan }: JadwalOperatorClientProps) {
   const router = useRouter();
   const [operatorFilter, setOperatorFilter] = useState('all');
   const [shiftFilter, setShiftFilter] = useState<RosterShiftKey | 'all'>('all');
+  const [teamFilter, setTeamFilter] = useState('all');
+  const [nameSearch, setNameSearch] = useState('');
   const [view, setView] = useState<'matrix' | 'calendar'>('matrix');
+
+  const availableYears = useMemo(
+    () => Array.from(new Set([data.year, ...data.availableMonths.map(({ year }) => year)])).sort((a, b) => a - b),
+    [data.availableMonths]
+  );
+  const availableTeams = useMemo(
+    () => Array.from(new Set(data.operators.map(({ team }) => team).filter((team): team is string => Boolean(team)))).sort(),
+    [data.operators]
+  );
 
   const filteredOperators = useMemo(() => {
     return data.operators.filter((op) => {
       if (operatorFilter !== 'all' && op.id !== operatorFilter) return false;
+      if (teamFilter !== 'all' && op.team !== teamFilter) return false;
+      if (nameSearch.trim() && !op.name.toLocaleLowerCase('id').includes(nameSearch.trim().toLocaleLowerCase('id'))) return false;
       if (shiftFilter !== 'all') {
         const hasShift = op.days.some((d) => d.shiftKey === shiftFilter);
         if (!hasShift) return false;
       }
       return true;
     });
-  }, [data.operators, operatorFilter, shiftFilter]);
+  }, [data.operators, operatorFilter, shiftFilter, teamFilter, nameSearch]);
 
-  function navigate(target: { year: number; month: number }) {
-    router.push(`/manager/jadwal-operator?year=${target.year}&month=${target.month}`);
+  function navigate(target: { year: number; month: number; plan?: 'STANDARD' | 'TA2026' | 'RAFI' }) {
+    router.push(`/manager/jadwal-operator?year=${target.year}&month=${target.month}&plan=${target.plan ?? rosterPlan}`);
   }
 
   const coverageMax = Math.max(1, ...data.coverage.map((c) => Math.max(c.pagi, c.malam)));
+  const customShiftLabels = useMemo(() => Array.from(new Set(data.operators.flatMap((operator) =>
+    operator.days.map((day) => day.sourceShiftLabel).filter((label): label is string => Boolean(label) && !['Pg', 'Mlm', 'Off'].includes(label!))
+  ))).sort(), [data.operators]);
+
+  function exportRoster() {
+    const rows = filteredOperators.flatMap((operator) => operator.days
+      .filter((day) => day.shiftCode !== null)
+      .map((day) => ({
+        Tanggal: day.date,
+        Team: operator.team ?? '',
+        'Nama Operator': operator.name,
+        Posisi: operator.positionSuffix ?? operator.position,
+        Shift: day.sourceShiftLabel ?? (day.shiftKey === 'PAGI' ? 'Pg' : day.shiftKey === 'MALAM' ? 'Mlm' : day.shiftKey === 'OFF' ? 'Off' : day.shiftName ?? ''),
+      })));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Jadwal Operator');
+    XLSX.writeFile(workbook, `jadwal-operator-${rosterPlan.toLowerCase()}-${data.year}-${String(data.month).padStart(2, '0')}.xlsx`);
+  }
 
   return (
     <div className="space-y-5">
@@ -120,8 +153,29 @@ export function JadwalOperatorClient({ data, monthNames, showContacts }: JadwalO
           </div>
         </div>
 
-        {/* Filters: operator & shift */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4 pt-4 border-t border-[#EDF2F7]">
+        {/* Filters: period, operator, team, search & shift */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 mt-4 pt-4 border-t border-[#EDF2F7]">
+          <select className="field text-xs" value={rosterPlan} onChange={(e) => navigate({ year: data.year, month: data.month, plan: e.target.value as 'STANDARD' | 'TA2026' | 'RAFI' })} aria-label="Pilih jenis roster">
+            <option value="STANDARD">Roster Reguler</option>
+            <option value="TA2026">Jadwal TA 2026</option>
+            <option value="RAFI">Jadwal RAFI</option>
+          </select>
+          <select
+            className="field text-xs"
+            value={data.year}
+            onChange={(e) => navigate({ year: Number(e.target.value), month: data.month })}
+            aria-label="Filter Tahun"
+          >
+            {availableYears.map((year) => <option key={year} value={year}>{year}</option>)}
+          </select>
+          <select
+            className="field text-xs"
+            value={data.month}
+            onChange={(e) => navigate({ year: data.year, month: Number(e.target.value) })}
+            aria-label="Filter Bulan"
+          >
+            {monthNames.map((name, index) => <option key={index + 1} value={index + 1}>{name}</option>)}
+          </select>
           <select
             className="field text-xs"
             value={operatorFilter}
@@ -133,6 +187,14 @@ export function JadwalOperatorClient({ data, monthNames, showContacts }: JadwalO
               <option key={op.id} value={op.id}>{op.name}</option>
             ))}
           </select>
+          <select className="field text-xs" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} aria-label="Filter Team">
+            <option value="all">Semua Team</option>
+            {availableTeams.map((team) => <option key={team} value={team}>Team {team}</option>)}
+          </select>
+          <label className="field flex items-center gap-2 text-xs">
+            <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <input className="min-w-0 w-full bg-transparent outline-none" value={nameSearch} onChange={(e) => setNameSearch(e.target.value)} placeholder="Cari nama operator" aria-label="Cari nama operator" />
+          </label>
           <select
             className="field text-xs"
             value={shiftFilter}
@@ -144,6 +206,9 @@ export function JadwalOperatorClient({ data, monthNames, showContacts }: JadwalO
             <option value="MALAM">MALAM (19.00 - 07.00)</option>
             <option value="OFF">OFF (Libur)</option>
           </select>
+          <button onClick={exportRoster} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#BBDFF5] bg-white px-3 py-2 text-xs font-bold text-[#0B3568] hover:bg-[#F3F8FC]">
+            <Download className="h-3.5 w-3.5" /> Ekspor Excel
+          </button>
           <div className="flex rounded-lg border border-[#CBD7E6] overflow-hidden self-start">
             <button
               onClick={() => setView('matrix')}
@@ -272,6 +337,9 @@ export function JadwalOperatorClient({ data, monthNames, showContacts }: JadwalO
         <LegendItem boxClass="bg-[#EAF4FC] border-[#BBDFF5] text-[#0066B3]" label="Pg = 07.00 - 19.00" />
         <LegendItem boxClass="bg-[#0F315A] border-[#0F315A] text-white" label="Mlm = 19.00 - 07.00" />
         <LegendItem boxClass="bg-red-50 text-[#DC2626] border-red-200" label="Off = Libur" />
+        {customShiftLabels.map((label) => (
+          <LegendItem key={label} boxClass="bg-slate-100 border-slate-300 text-slate-700" label={`${label} = sesuai sumber Excel`} />
+        ))}
         <span className="flex items-center gap-1 text-[9.5px] font-semibold text-slate-500">
           <ShieldCheck className="h-3 w-3 text-[#F58220]" /> * = HSSE Marshall
         </span>

@@ -73,11 +73,13 @@ function MonthSchedule({ program }: { program: ProgramKerjaDTO }) {
   const [saving, setSaving] = useState(false);
   const months = Array.from({ length: 12 }, (_, index) => {
     const entries = program.months.filter((entry) => entry.month === index + 1 && entry.target !== null);
+    const monthly = program.monthlyRealizations.find((entry) => entry.year === program.year && entry.month === index + 1);
     return {
       month: index + 1,
       entries,
-      plan: entries.reduce((sum, entry) => sum + (entry.target ?? 0), 0),
-      realization: entries.reduce((sum, entry) => sum + (entry.realization ?? 0), 0),
+      plan: monthly ? (monthly.plan ?? 0) : entries.reduce((sum, entry) => sum + (entry.target ?? 0), 0),
+      realization: monthly ? monthly.realization : entries.reduce((sum, entry) => sum + (entry.realization ?? 0), 0),
+      description: monthly?.description,
     };
   });
 
@@ -135,6 +137,7 @@ function MonthSchedule({ program }: { program: ProgramKerjaDTO }) {
           <div className="mt-1 text-[8.5px] font-black tabular-nums text-slate-500">
             {m.plan > 0 ? `${fmtNumber(m.realization)} / ${fmtNumber(m.plan)}` : '—'}
           </div>
+          {m.description && <div className="mt-1 line-clamp-2 text-[8px] text-slate-500" title={m.description}>{m.description}</div>}
           {m.entries.map((entry) => (
             <button
               key={`${entry.month}-${entry.week}`}

@@ -44,6 +44,7 @@ export async function createOrUpdateSchedule(params: CreateScheduleParams) {
       locationId: params.locationId,
       status: params.status || ScheduleStatus.WORK,
       notes: params.notes,
+      sourceShiftLabel: null,
     },
     create: {
       userId: params.userId,
@@ -110,6 +111,7 @@ export async function updateSchedule(params: UpdateScheduleParams) {
       locationId: params.locationId,
       status: params.status,
       notes: params.notes,
+      sourceShiftLabel: null,
     },
     include: {
       user: true,

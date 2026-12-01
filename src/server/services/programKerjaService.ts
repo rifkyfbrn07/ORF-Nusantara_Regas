@@ -27,6 +27,8 @@ export interface ProgramKerjaMonthDTO {
   realization: number | null;
 }
 
+export interface ProgramKerjaMonthlyRealizationDTO { year: number; month: number; plan: number | null; realization: number; description: string | null }
+
 export interface ProgramUpdateDTO {
   id: string;
   /** Periode yang dilaporkan (mis. "September 2026"). */
@@ -71,6 +73,8 @@ export interface ProgramKerjaDTO {
   pic: { id: string; name: string } | null;
   tasks: { id: string; label: string; isDone: boolean; order: number }[];
   months: ProgramKerjaMonthDTO[];
+  annualPlans: { year: number; target: number }[];
+  monthlyRealizations: ProgramKerjaMonthlyRealizationDTO[];
   progressLogs: {
     id: string;
     oldProgress: number;
@@ -114,6 +118,8 @@ type ProgramKerjaWithRelations = Prisma.ProgramKerjaGetPayload<{
   include: {
     pic: { select: { id: true; name: true } };
     months: true;
+    annualPlans: true;
+    monthlyRealizations: true;
     tasks: true;
     progressLogs: { include: { user: { select: { name: true } } }; orderBy: { createdAt: 'desc' } };
     updates: { include: { user: { select: { id: true; name: true } } }; orderBy: { createdAt: 'desc' } };
@@ -170,6 +176,8 @@ function serializeProgram(program: ProgramKerjaWithRelations): ProgramKerjaDTO {
     months: program.months
       .map((m) => ({ month: m.month, week: m.week, target: m.target, realization: m.realization }))
       .sort((a, b) => a.month - b.month || a.week - b.week),
+    annualPlans: program.annualPlans.map(({ year, target }) => ({ year, target })),
+    monthlyRealizations: program.monthlyRealizations.map(({ year, month, plan, realization, description }) => ({ year, month, plan, realization, description })),
     progressLogs: program.progressLogs
       ? program.progressLogs.map((log) => ({
           id: log.id,
@@ -207,6 +215,8 @@ export async function listProgramKerja(filters?: {
     include: {
       pic: { select: { id: true, name: true } },
       months: { orderBy: [{ month: 'asc' }, { week: 'asc' }] },
+      annualPlans: true,
+      monthlyRealizations: { orderBy: [{ year: 'asc' }, { month: 'asc' }] },
       tasks: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
       progressLogs: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'desc' } },
       updates: { include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' } },
@@ -238,6 +248,8 @@ export async function getProgramKerjaAnnualChart(year: number): Promise<ProgramA
       year: true,
       deadline: true,
       months: { orderBy: [{ month: 'asc' }, { week: 'asc' }], select: { month: true, week: true, target: true, realization: true } },
+      annualPlans: { select: { year: true, target: true } },
+      monthlyRealizations: { select: { year: true, month: true, plan: true, realization: true } },
     },
   });
 
@@ -270,6 +282,8 @@ export async function getProgramKerjaStats(year?: number): Promise<ProgramKerjaS
       deadline: true,
       category: true,
       months: { orderBy: [{ month: 'asc' }, { week: 'asc' }], select: { month: true, week: true, target: true, realization: true } },
+      annualPlans: { select: { year: true, target: true } },
+      monthlyRealizations: { select: { year: true, month: true, plan: true, realization: true } },
     },
   });
 
@@ -943,6 +957,30 @@ export async function setProgramRealization(
   const found = refreshed.find((p) => p.id === programId);
   if (!found) throw new Error('Program tidak ditemukan setelah update.');
   return found;
+}
+
+export async function saveProgramKerjaMonthly(input: { programId: string; year: number; month: number; plan: number | null; annualTarget: number | null; realization: number; description?: string }, actorId: string): Promise<void> {
+  const program = await prisma.programKerja.findUnique({ where: { id: input.programId }, select: { id: true } });
+  if (!program) throw new Error('Program tidak ditemukan.');
+  await prisma.$transaction(async (tx) => {
+    if (input.annualTarget !== null) {
+      await tx.programKerjaAnnualPlan.upsert({
+        where: { programId_year: { programId: input.programId, year: input.year } },
+        create: { programId: input.programId, year: input.year, target: input.annualTarget! },
+        update: { target: input.annualTarget },
+      });
+    }
+    const previous = await tx.programKerjaMonthlyRealization.findUnique({ where: { programId_year_month: { programId: input.programId, year: input.year, month: input.month } } });
+    await tx.programKerjaMonthlyRealization.upsert({
+      where: { programId_year_month: { programId: input.programId, year: input.year, month: input.month } },
+      create: { programId: input.programId, year: input.year, month: input.month, plan: input.plan, realization: input.realization, description: input.description || null },
+      update: { plan: input.plan, realization: input.realization, description: input.description || null },
+    });
+    await tx.programKerjaRealizationLog.create({
+      data: { programId: input.programId, year: input.year, month: input.month, oldRealization: previous?.realization ?? null, newRealization: input.realization, changedById: actorId, note: input.description || (previous ? 'Edit realisasi bulanan' : 'Tambah realisasi bulanan') },
+    });
+  });
+  await recordAuditLog({ userId: actorId, action: 'UPSERT_PROGRAM_MONTHLY_REALIZATION', entity: 'ProgramKerja', entityId: input.programId, metadata: { ...input } });
 }
 
 /** Dapatkan histori perubahan jadwal program. */

@@ -219,6 +219,8 @@ model Schedule {
   operatorEmployeeIdSnapshot  String?
   operatorTeamSnapshot        String?
   operatorPositionSnapshot    String?
+  importSourceKey              String?         @unique
+  sourceShiftLabel             String?
   shiftId            String
   shift              Shift           @relation(fields: [shiftId], references: [id])
   locationId         String
@@ -236,6 +238,23 @@ model Schedule {
   @@index([userId, date])
   @@index([date, shiftId])
   @@index([status])
+}
+
+model OperatorRosterPlanEntry {
+  id           String   @id @default(cuid())
+  planKey      String
+  sourceTab    String
+  sourceRow    Int
+  date         String
+  operatorName String
+  team         String?
+  position     String?
+  shiftCode    String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([planKey, sourceTab, sourceRow, date])
+  @@index([planKey, date, team])
 }
 
 model Attendance {
@@ -547,6 +566,8 @@ model ProgramKerja {
   storagePath     String?
   tasks           ProgramKerjaTask[]
   months          ProgramKerjaMonth[]
+  annualPlans     ProgramKerjaAnnualPlan[]
+  monthlyRealizations ProgramKerjaMonthlyRealization[]
   progressLogs    ProgramKerjaProgressLog[]
   updates         ProgramUpdate[]
 scheduleHistories ProgramKerjaScheduleHistory[]
@@ -649,6 +670,36 @@ model ProgramKerjaMonth {
   @@unique([programId, month, week])
   @@index([programId, month])
   @@index([month])
+}
+
+model ProgramKerjaAnnualPlan {
+  id          String       @id @default(cuid())
+  programId   String
+  program     ProgramKerja @relation(fields: [programId], references: [id], onDelete: Cascade)
+  year        Int
+  target      Int
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([programId, year])
+  @@index([year])
+}
+
+model ProgramKerjaMonthlyRealization {
+  id          String       @id @default(cuid())
+  programId   String
+  program     ProgramKerja @relation(fields: [programId], references: [id], onDelete: Cascade)
+  year        Int
+  month       Int
+  plan        Int?
+  realization Int         @default(0)
+  description String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([programId, year, month])
+  @@index([year, month])
+  @@index([programId, year])
 }
 
 /**

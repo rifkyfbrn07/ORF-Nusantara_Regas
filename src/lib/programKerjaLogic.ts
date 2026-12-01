@@ -30,6 +30,8 @@ export interface ProgramKerjaMonthLike {
 export interface ProgramKerjaLike {
   progress: number;
   months?: ProgramKerjaMonthLike[];
+  annualPlans?: { year: number; target: number }[];
+  monthlyRealizations?: { year: number; month: number; plan: number | null; realization: number; description?: string | null }[];
   status?: ProgramStatus;
 }
 
@@ -85,8 +87,9 @@ export function hasPlanBasis(p: { months?: ProgramKerjaMonthLike[] }): boolean {
 }
 
 /** Apakah program memiliki aktivitas (Plan atau Realisasi) pada bulan tertentu. */
-export function isActiveInMonth(p: { months?: ProgramKerjaMonthLike[] }, month: number): boolean {
+export function isActiveInMonth(p: { year?: number; months?: ProgramKerjaMonthLike[]; monthlyRealizations?: { year: number; month: number; plan: number | null; realization: number }[] }, month: number): boolean {
   return Boolean(
+    p.monthlyRealizations?.some((m) => m.year === p.year && m.month === month && (m.plan !== null || m.realization > 0)) ||
     p.months?.some((m) => m.month === month && (m.target !== null || m.realization !== null))
   );
 }
@@ -213,8 +216,10 @@ export function calculateMonthlyDistribution(
 
 /** Program apa pun yang memiliki `months` (+ `year`/`deadline` untuk jatuh tempo). */
 export type ProgramMetricsLike = {
-  months?: ProgramKerjaMonthLike[];
   year?: number;
+  months?: ProgramKerjaMonthLike[];
+  annualPlans?: { year: number; target: number }[];
+  monthlyRealizations?: { year: number; month: number; plan: number | null; realization: number; description?: string | null }[];
   deadline?: Date | string | null;
 };
 
@@ -281,17 +286,30 @@ export function getProgramMetrics(
   let plan = 0;
   let realization = 0;
 
+  const records = p.monthlyRealizations ?? [];
+  const annualPlan = (p.annualPlans ?? []).find((entry) => entry.year === (p as { year?: number }).year);
+  const hasMonthlyRecords = records.length > 0;
+  if (!scope && annualPlan) plan = annualPlan.target;
+
   for (const m of p.months ?? []) {
     if (m.month === undefined) continue;
     if (scope && !scope.has(m.month)) continue;
+    if (hasMonthlyRecords && records.some((entry) => entry.month === m.month && entry.year === (p as { year?: number }).year)) continue;
     // Satu periode ber-target adalah satu unit Plan. Nilai target 100 adalah
     // penanda rencana mingguan pada sumber Excel, bukan 100 program terpisah.
-    if (m.target !== null && m.target !== undefined) plan += 1;
+    if (m.target !== null && m.target !== undefined && (scope !== null || !annualPlan)) plan += 1;
     if (m.realization !== null && m.realization !== undefined) {
       // Realisasi adalah persen per periode: 100 = 1 unit, 50 = 0.5 unit.
       // Realisasi tanpa Plan tetap tercatat sebagai actual dan masuk numerator.
       realization += Math.min(1, Math.max(0, m.realization / 100));
     }
+  }
+
+  for (const entry of records) {
+    if (entry.year !== (p as { year?: number }).year || (scope && !scope.has(entry.month))) continue;
+    if (scope) plan += entry.plan ?? 0;
+    else if (!annualPlan) plan += entry.plan ?? 0;
+    realization += entry.realization;
   }
 
   const remaining = Math.max(plan - realization, 0);

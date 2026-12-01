@@ -14,6 +14,7 @@ import {
   addProgramRealization,
   updateProgramKerjaSchedule,
   setProgramRealization,
+  saveProgramKerjaMonthly,
   getProgramKerjaScheduleHistory,
   getProgramKerjaRealizationLog,
 } from '../services/programKerjaService';
@@ -31,6 +32,7 @@ import {
   programRealizationAddSchema,
   programKerjaScheduleChangeSchema,
   programKerjaSetRealizationSchema,
+  programKerjaMonthlySaveSchema,
   ProgramKerjaCreateInput,
   ProgramKerjaUpdateInput,
 } from '@/lib/validation';
@@ -219,6 +221,19 @@ export async function setProgramRealizationAction(input: ProgramKerjaSetRealizat
     return { success: true as const, program };
   } catch (error: unknown) {
     return { success: false as const, error: error instanceof Error ? error.message : 'Gagal menyimpan realisasi periode' };
+  }
+}
+
+export async function saveProgramKerjaMonthlyAction(input: unknown) {
+  try {
+    const user = await requireRole([...ALLOWED_ROLES]);
+    const parsed = programKerjaMonthlySaveSchema.safeParse(input);
+    if (!parsed.success) return { success: false as const, error: parsed.error.issues[0]?.message || 'Data realisasi bulanan tidak valid.' };
+    await saveProgramKerjaMonthly(parsed.data, user.id);
+    revalidateProgramKerja();
+    return { success: true as const };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : 'Gagal menyimpan realisasi bulanan.' };
   }
 }
 
