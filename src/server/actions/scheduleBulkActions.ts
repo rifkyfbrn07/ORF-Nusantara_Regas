@@ -9,6 +9,7 @@ import {
   type ImportRowInput,
 } from '../services/bulkScheduleService';
 import { sendPersonalNotifications } from '../services/notificationService';
+import { saveMonthlyRoster, type MonthlyRosterInput } from '../services/monthlyScheduleService';
 
 // Jadwal resmi hanya berubah lewat import/admin. Manager tetap dapat melihat
 // roster dan menyetujui request, tetapi tidak bisa memutasi jadwal langsung.
@@ -22,6 +23,24 @@ function revalidateSchedules() {
   revalidatePath('/operator/dashboard');
   revalidatePath('/operator/jadwal-saya');
   revalidatePath('/admin/dashboard');
+}
+
+export async function saveMonthlyScheduleAction(input: MonthlyRosterInput) {
+  try {
+    const admin = await requireRole([...ROLES]);
+    if (!input || !Array.isArray(input.shifts) || input.shifts.length < 28 || input.shifts.length > 31) {
+      return { success: false as const, error: 'Form jadwal bulanan tidak lengkap.' };
+    }
+    const result = await saveMonthlyRoster(input, admin.id);
+    if (result.needsConfirmation) {
+      return { success: true as const, needsConfirmation: true as const, existingTeamCount: result.existingTeamCount, existingOperatorCount: result.existingOperatorCount };
+    }
+    revalidateSchedules();
+    revalidatePath('/operator/roster');
+    return { success: true as const, needsConfirmation: false as const, result };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : 'Gagal menyimpan jadwal bulanan.' };
+  }
 }
 
 export interface BulkAddActionInput {

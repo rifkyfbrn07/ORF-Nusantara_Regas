@@ -305,6 +305,6 @@ export async function getManagerSchedules(filters: {
     operatorEmployeeId: schedule.user?.employeeId ?? schedule.operatorEmployeeIdSnapshot ?? '',
     operatorPosition: schedule.user?.position ?? schedule.operatorPositionSnapshot ?? null,
     operatorAvatarUrl: schedule.user?.avatarUrl ?? null,
-    operatorTeam: schedule.user?.team ?? schedule.operatorTeamSnapshot ?? null,
+    operatorTeam: schedule.notes?.split(' | ').includes('NO_TEAM') ? null : schedule.operatorTeamSnapshot ?? schedule.user?.team ?? null,
   }));
 }

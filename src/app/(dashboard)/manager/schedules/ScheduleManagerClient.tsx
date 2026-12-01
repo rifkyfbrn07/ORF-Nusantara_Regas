@@ -21,6 +21,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { isRedDate } from '@/lib/time';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { Modal } from '@/components/ui/Modal';
+import { ScheduleMonthlyAddModal } from './ScheduleMonthlyAddModal';
 import {
   createScheduleAction,
   updateScheduleAction,
@@ -66,6 +67,7 @@ export interface OperatorManagerItem {
   employeeId: string;
   position?: string | null;
   avatarUrl?: string | null;
+  team?: string | null;
 }
 
 export interface LocationManagerItem {
@@ -103,6 +105,7 @@ export function ScheduleManagerClient({
 
   // Modal States
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showMonthlyAddModal, setShowMonthlyAddModal] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<ScheduleManagerItem | null>(null);
   const [loading, setLoading] = useState(false);
@@ -141,19 +144,10 @@ export function ScheduleManagerClient({
     return matchDate && matchShift && matchOperator && matchSearch;
   });
 
-  const handleOpenAdd = (defaultShiftId?: string) => {
+  const handleOpenAdd = () => {
     if (!canEdit) return;
     setEditingSchedule(null);
-    setFormData({
-      userId: operators[0]?.id || '',
-      shiftId: defaultShiftId || shifts[0]?.id || '',
-      locationId: locations[0]?.id || '',
-      date: selectedDate,
-      status: 'WORK',
-      notes: '',
-    });
-    setError(null);
-    setShowAddModal(true);
+    setShowMonthlyAddModal(true);
   };
 
   const handleOpenEdit = (sched: ScheduleManagerItem) => {
@@ -432,11 +426,11 @@ export function ScheduleManagerClient({
                   </div>
 
                   <button
-                    onClick={() => handleOpenAdd(shift.id)} style={canEdit ? undefined : { display: 'none' }}
+                    onClick={handleOpenAdd} style={canEdit ? undefined : { display: 'none' }}
                     className="text-xs font-bold text-[#0066B3] hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Tugaskan Operator</span>
+                    <span>Atur Jadwal Bulanan</span>
                   </button>
                 </div>
 
@@ -776,6 +770,13 @@ export function ScheduleManagerClient({
             </form>
         </Modal>
       )}
+
+      <ScheduleMonthlyAddModal
+        open={showMonthlyAddModal}
+        onClose={() => setShowMonthlyAddModal(false)}
+        operators={operators.map((operator) => ({ id: operator.id, name: operator.name, employeeId: operator.employeeId, team: operator.team ?? null }))}
+        today={today}
+      />
 
       {/* 6. Standardized Duplicate Modal */}
       {showDuplicateModal && (
