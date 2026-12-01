@@ -2,12 +2,12 @@
 
 import React, { useMemo, useState, useTransition } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Archive, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
+import { AlertTriangle, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Trash2, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { Modal } from '@/components/ui/Modal';
-import { createAdminUserAction, deleteAdminUserAction, resetAdminUserPasswordAction, toggleAdminUserStatusAction, updateAdminUserAction } from '@/server/actions/adminUserActions';
+import { createAdminUserAction, deleteAdminUserAction, getAdminUserDeletionPreviewAction, resetAdminUserPasswordAction, toggleAdminUserStatusAction, updateAdminUserAction } from '@/server/actions/adminUserActions';
 import { ApprovalTeamConfigPanel } from './ApprovalTeamConfigPanel';
 
 type UserRole = 'ADMIN' | 'MANAGER' | 'LEAD_OPERATOR' | 'OPERATOR';
@@ -31,6 +31,7 @@ type UserItem = {
 };
 
 type Department = { id: string; name: string };
+type UserDeletionRelation = { label: string; count: number };
 type TeamApprovalConfig = {
   code: string;
   name: string;
@@ -141,6 +142,8 @@ export default function UsersClient({
   const [resetUser, setResetUser] = useState<UserItem | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [deleteUser, setDeleteUser] = useState<UserItem | null>(null);
+  const [deleteRelations, setDeleteRelations] = useState<UserDeletionRelation[] | null>(null);
+  const [deletePreviewBusy, setDeletePreviewBusy] = useState(false);
   const [pending, startTransition] = useTransition();
 
   const filteredUsers = useMemo(() => {
@@ -268,12 +271,23 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     startTransition(async () => {
       const result = await deleteAdminUserAction(deleteUser.id);
       if (result.success) {
-        toast.success('alreadyArchived' in result && result.alreadyArchived ? 'Akun sudah diarsipkan.' : `Akun @${deleteUser.username} diarsipkan. Riwayat tetap tersimpan.`);
+        toast.success('alreadyArchived' in result && result.alreadyArchived ? 'Akun sudah dihapus.' : `Akun @${deleteUser.username} berhasil dihapus. Data historis tetap tersimpan.`);
         setDeleteUser(null);
+        setDeleteRelations(null);
       } else {
         toast.error(result.error || 'Gagal menghapus akun.');
       }
     });
+  };
+
+  const openDelete = async (user: UserItem) => {
+    setDeleteUser(user);
+    setDeleteRelations(null);
+    setDeletePreviewBusy(true);
+    const result = await getAdminUserDeletionPreviewAction(user.id);
+    if (result.success) setDeleteRelations(result.relatedData);
+    else toast.error(result.error);
+    setDeletePreviewBusy(false);
   };
 
   const handleAvatarPick = (file: File | undefined) => {
@@ -461,14 +475,14 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
                       >
                         <Power className="h-3.5 w-3.5" />
                       </button>
-                      {user.role !== 'ADMIN' && user.isActive && (
+                      {user.role !== 'ADMIN' && (
                         <button
                           type="button"
-                          onClick={() => setDeleteUser(user)}
+                          onClick={() => void openDelete(user)}
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-                          title="Arsipkan Akun"
+                          title="Hapus Akun"
                         >
-                          <Archive className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
@@ -548,13 +562,13 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
                 >
                   {u.isActive ? 'Nonaktif' : 'Aktif'}
                 </button>
-                {u.role !== 'ADMIN' && u.isActive && (
+                {u.role !== 'ADMIN' && (
                   <button
                     type="button"
-                    onClick={() => setDeleteUser(u)}
-                    className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold text-[11px]"
+                    onClick={() => void openDelete(u)}
+                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold text-[11px]"
                   >
-                    Arsipkan
+                    Hapus
                   </button>
                 )}
               </div>
@@ -829,15 +843,15 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
 
       <Modal
         open={Boolean(deleteUser)}
-        onClose={() => setDeleteUser(null)}
-        title="Arsipkan Akun"
-        eyebrow="AKSES DINONAKTIFKAN"
+        onClose={() => { setDeleteUser(null); setDeleteRelations(null); }}
+        title="Hapus Akun"
+        eyebrow="KREDENSIAL AKAN DIHAPUS"
         size="sm"
         footer={
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setDeleteUser(null)}
+              onClick={() => { setDeleteUser(null); setDeleteRelations(null); }}
               className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
             >
               Batal
@@ -845,10 +859,10 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
             <button
               type="button"
               onClick={confirmDelete}
-              disabled={pending}
+              disabled={pending || deletePreviewBusy || deleteRelations === null}
               className="rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
             >
-              {pending ? 'Mengarsipkan...' : 'Ya, Arsipkan Akun'}
+              {pending ? 'Menghapus...' : 'Ya, Hapus Akun'}
             </button>
           </div>
         }
@@ -856,9 +870,12 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         <div className="flex items-start gap-2.5">
           <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
           <p className="text-xs text-slate-600 leading-relaxed">
-            Akun <strong className="text-[#0F315A]">{deleteUser?.name}</strong> (@{deleteUser?.username}, ID karyawan {deleteUser?.employeeId}) akan dinonaktifkan sehingga tidak dapat login. Akun dan seluruh data operasional tetap tersimpan, termasuk jadwal, absensi, cuti/izin, persetujuan, dan aktivitas.
-            Admin dapat memulihkan akses dari tombol Aktifkan pada daftar akun nonaktif.
+            <strong className="text-[#0F315A]">{deleteUser?.name}</strong> (@{deleteUser?.username}) akan dihapus dari akses login dan tidak dapat digunakan kembali. Histori operasional tetap aman: catatan identitas disimpan dalam arsip internal, dan relasi jadwal, absensi, cuti/izin, persetujuan, serta aktivitas tidak dihapus. Rujukan konfigurasi persetujuan aktif akan dilepas; Admin perlu menunjuk pengganti bila diperlukan.
           </p>
+        </div>
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+          <div className="font-bold text-slate-700">Data operasional terkait</div>
+          {deletePreviewBusy ? <div className="mt-1">Memeriksa relasi data…</div> : deleteRelations === null ? <div className="mt-1 text-red-700">Relasi belum berhasil diverifikasi. Tutup dan buka kembali sebelum menghapus.</div> : deleteRelations.length === 0 ? <div className="mt-1">Tidak ditemukan relasi historis.</div> : <ul className="mt-1 list-disc pl-4">{deleteRelations.map((relation) => <li key={relation.label}>{relation.label}: {relation.count}</li>)}</ul>}
         </div>
       </Modal>
     </div>

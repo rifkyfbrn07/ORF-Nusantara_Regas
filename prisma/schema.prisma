@@ -177,6 +177,7 @@ model User {
   /** Tanggal masuk kerja (YYYY-MM-DD) untuk auto-fill Formulir Permohonan Cuti. */
   joinedDate             String?
   isActive               Boolean             @default(true)
+  archivedAt             DateTime?
   departmentId           String?
   department             Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   schedules              Schedule[]
@@ -209,6 +210,28 @@ programRealizationLogs   ProgramKerjaRealizationLog[] @relation("ProgramRealizat
   @@index([email])
   @@index([employeeId])
   @@index([role])
+}
+
+model ArchivedUserIdentity {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  username     String
+  name         String
+  email        String?
+  employeeId   String
+  role         Role
+  position     String
+  phone        String?
+  avatarUrl    String?
+  team         String?
+  joinedDate   String?
+  departmentId String?
+  archivedById String
+  archivedAt   DateTime @default(now())
+  relatedData  Json
+
+  @@index([username])
+  @@index([employeeId])
 }
 
 model Schedule {

@@ -6,6 +6,7 @@ export default async function AdminUsersPage() {
   await requireAdmin();
   const [users, departments, teamConfigs, globalConfig] = await Promise.all([
     prisma.user.findMany({
+      where: { archivedAt: null },
       select: {
         id: true,
         name: true,

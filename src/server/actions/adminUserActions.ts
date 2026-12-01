@@ -1,6 +1,8 @@
 'use server';
 
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { requireAdmin } from '@/lib/auth/session';
@@ -124,9 +126,10 @@ export async function updateAdminUserAction(input: AdminUserUpdateInput) {
 
     const existing = await prisma.user.findUnique({
       where: { id },
-      select: { name: true, role: true, username: true, team: true },
+      select: { name: true, role: true, username: true, team: true, archivedAt: true },
     });
     if (!existing) return { success: false, error: 'Akun tidak ditemukan.' };
+    if (existing.archivedAt) return { success: false, error: 'Akun ini sudah dihapus.' };
 
     if (data.role === 'ADMIN' && existing.role !== 'ADMIN') {
       return { success: false, error: 'Sistem hanya memiliki 1 ADMIN utama. Role tidak dapat diubah menjadi ADMIN.' };
@@ -201,8 +204,9 @@ export async function toggleAdminUserStatusAction(id: string) {
   try {
     const admin = await requireAdmin();
     if (id === admin.id) return { success: false, error: 'Anda tidak dapat menonaktifkan akun sendiri.' };
-    const current = await prisma.user.findUnique({ where: { id }, select: { isActive: true, email: true, username: true } });
+    const current = await prisma.user.findUnique({ where: { id }, select: { isActive: true, email: true, username: true, archivedAt: true } });
     if (!current) return { success: false, error: 'Akun tidak ditemukan.' };
+    if (current.archivedAt) return { success: false, error: 'Akun ini sudah dihapus.' };
 
     const user = await prisma.user.update({
       where: { id },
@@ -232,9 +236,10 @@ export async function resetAdminUserPasswordAction(input: { id: string; password
     await prisma.$transaction(async (tx) => {
       const target = await tx.user.findUnique({
         where: { id: parsed.data.id },
-        select: { id: true, name: true, username: true },
+        select: { id: true, name: true, username: true, archivedAt: true },
       });
       if (!target) throw new Error('Akun tidak ditemukan.');
+      if (target.archivedAt) throw new Error('Akun ini sudah dihapus.');
       await tx.user.update({
         where: { id: target.id },
         data: { passwordHash, mustChangePassword: true },
@@ -254,7 +259,7 @@ export async function resetAdminUserPasswordAction(input: { id: string; password
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error && error.message === 'Akun tidak ditemukan.'
+      error: error instanceof Error && ['Akun tidak ditemukan.', 'Akun ini sudah dihapus.'].includes(error.message)
         ? error.message
         : 'Gagal mereset kata sandi.',
     };
@@ -301,42 +306,84 @@ export async function setStandardInitialPasswordAction(input: { password: string
 export async function deleteAdminUserAction(id: string) {
   try {
     const admin = await requireAdmin();
-    if (id === admin.id) return { success: false, error: 'Anda tidak dapat mengarsipkan akun sendiri.' };
+    if (id === admin.id) return { success: false, error: 'Anda tidak dapat menghapus akun sendiri.' };
     const result = await prisma.$transaction(async (tx) => {
-      // Lock the account so concurrent updates cannot race the archive operation.
+      // Lock the row so deletion and historical snapshot are atomic under concurrent requests.
       await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`;
       const target = await tx.user.findUnique({
         where: { id },
-        select: { id: true, isActive: true, email: true, username: true, name: true, role: true, employeeId: true },
+        select: {
+          id: true, isActive: true, email: true, username: true, name: true, role: true, employeeId: true,
+          position: true, phone: true, avatarUrl: true, team: true, joinedDate: true, departmentId: true, archivedAt: true,
+        },
       });
       if (!target) return { success: false as const, error: 'Akun tidak ditemukan.' };
-      if (target.role === 'ADMIN') return { success: false as const, error: 'ADMIN utama tidak boleh diarsipkan.' };
-      if (!target.isActive) return { success: true as const, archived: true, alreadyArchived: true, user: { id: target.id, username: target.username, name: target.name } };
+      if (target.role === 'ADMIN') return { success: false as const, error: 'ADMIN utama tidak boleh dihapus.' };
+      if (target.archivedAt) return { success: true as const, archived: true, alreadyArchived: true, user: { id: target.id, username: target.username, name: target.name } };
 
       const blockers = await getUserDeletionBlockers(id, tx);
       const scheduleCount = await tx.schedule.count({ where: { userId: id } });
-      // Do not null foreign keys or cascade-delete any history. Login is denied by
-      // isActive, and the same action can reactivate the original account later.
-      await tx.user.update({ where: { id: target.id }, data: { isActive: false } });
+      const archivedAt = new Date();
+      await tx.archivedUserIdentity.create({
+        data: {
+          userId: target.id, username: target.username, name: target.name, email: target.email,
+          employeeId: target.employeeId, role: target.role, position: target.position, phone: target.phone,
+          avatarUrl: target.avatarUrl, team: target.team, joinedDate: target.joinedDate,
+          departmentId: target.departmentId, archivedById: admin.id, archivedAt,
+          relatedData: { blockers, scheduleCount } as unknown as Prisma.InputJsonValue,
+        },
+      });
+      // The User row remains as a relation-safe historical tombstone. Remove all usable
+      // login credentials and contact profile; keep attribution fields for existing joins.
+      const unusablePasswordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
+      await tx.user.update({
+        where: { id: target.id },
+        data: {
+          username: 'deleted.' + target.id, email: null, passwordHash: unusablePasswordHash,
+          mustChangePassword: false, isActive: false, phone: null, avatarUrl: null,
+          departmentId: null, archivedAt,
+        },
+      });
+      const [reviewerRefs, teamLeadRefs, managerRefs, leadOperatorRefs, globalLeadRefs] = await Promise.all([
+        tx.teamConfig.updateMany({ where: { reviewerId: target.id }, data: { reviewerId: null } }),
+        tx.teamConfig.updateMany({ where: { teamLeadId: target.id }, data: { teamLeadId: null } }),
+        tx.teamConfig.updateMany({ where: { managerId: target.id }, data: { managerId: null } }),
+        tx.teamConfig.updateMany({ where: { leadOperatorId: target.id }, data: { leadOperatorId: null } }),
+        tx.globalApprovalConfig.updateMany({ where: { teamLeadId: target.id }, data: { teamLeadId: null } }),
+      ]);
       const auditLog = await recordAuditLog({
         userId: admin.id,
-        action: 'ADMIN_ARCHIVE_USER',
+        action: 'ADMIN_DELETE_USER',
         entity: 'User',
         entityId: target.id,
         metadata: {
-          mode: 'soft-archive', username: target.username, email: target.email, name: target.name,
+          mode: 'credential-and-profile-removal-with-history-archive', username: target.username, email: target.email, name: target.name,
           employeeId: target.employeeId, role: target.role, schedulesRetained: scheduleCount,
           relatedOperationalData: blockers,
+          activeApprovalAssignmentsCleared: reviewerRefs.count + teamLeadRefs.count + managerRefs.count + leadOperatorRefs.count + globalLeadRefs.count,
         },
       }, tx);
       if (!auditLog) throw new Error('Gagal mencatat audit arsip akun.');
-      return { success: true as const, archived: true, alreadyArchived: false, user: { id: target.id, username: target.username, name: target.name } };
+      return { success: true as const, archived: true, alreadyArchived: false, relatedData: blockers, user: { id: target.id, username: target.username, name: target.name } };
     }, { maxWait: 10000, timeout: 30000 });
     if (!result.success) return result;
     userPaths();
     return result;
   } catch (error) {
-    console.error('Failed to archive admin user:', error);
-    return { success: false, error: 'Gagal mengarsipkan akun. Tidak ada perubahan yang disimpan.' };
+    console.error('Failed to delete admin user:', error);
+    return { success: false, error: 'Penghapusan akun gagal. Transaksi dibatalkan dan data historis tidak diubah.' };
+  }
+}
+
+export async function getAdminUserDeletionPreviewAction(id: string) {
+  try {
+    await requireAdmin();
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, archivedAt: true } });
+    if (!target) return { success: false as const, error: 'Akun tidak ditemukan.' };
+    if (target.archivedAt) return { success: false as const, error: 'Akun ini sudah dihapus.' };
+    const relatedData = await getUserDeletionBlockers(id);
+    return { success: true as const, relatedData };
+  } catch {
+    return { success: false as const, error: 'Gagal memeriksa relasi historis akun.' };
   }
 }
