@@ -124,7 +124,6 @@ export async function reviewShiftExchangeAction(input: { exchangeId: string; sta
     revalidatePath('/manager/schedules');
     revalidatePath('/operator/shift-exchange');
     revalidatePath('/operator/jadwal-saya');
-    revalidatePath('/manager/jadwal-operator');
     revalidatePath('/manager/dashboard');
     revalidatePath('/admin/dashboard');
 

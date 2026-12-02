@@ -21,7 +21,7 @@ export async function generateAnnualRosterAction(sourceYear: number, targetYear:
     if (sourceYear !== 2026 || targetYear !== 2027) return { success: false as const, error: 'Jadwal 2027 hanya dapat dibuat dari sumber 2026.' };
     if (!assignments || typeof assignments !== 'object' || Object.keys(assignments).length > 100) return { success: false as const, error: 'Pemetaan tim operator tidak valid.' };
     const result = await generateAnnualRoster(assignments, admin.id);
-    revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
     revalidatePath('/operator/jadwal-saya');
     revalidatePath('/operator/roster');
     return { success: true as const, result };

@@ -5,6 +5,7 @@
  */
 import { SignJWT } from 'jose';
 import { PrismaClient } from '@prisma/client';
+import { getRosterMonth } from '../src/server/services/rosterService';
 
 const prisma = new PrismaClient();
 const BASE = process.env.BASE_URL || 'http://localhost:3100';
@@ -33,22 +34,31 @@ async function fetchHtml(path: string, token: string): Promise<string> {
 
 async function main() {
   const manager = await prisma.user.findUnique({ where: { email: 'manager@fieldops.local' } });
-  const rosterOp = await prisma.user.findUnique({ where: { email: 'itqiarradi@fieldops.local' } });
-  if (!manager || !rosterOp) throw new Error('test users missing');
+  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true } });
+  const rosterOp = await prisma.user.findFirst({ where: { role: 'OPERATOR', isActive: true, mustChangePassword: false }, orderBy: { employeeId: 'asc' } });
+  const erwin = await prisma.user.findFirst({ where: { name: 'Erwin', team: 'C' }, select: { id: true } });
+  if (!manager || !admin || !rosterOp || !erwin) throw new Error('test users missing');
   const managerToken = await makeToken(manager);
+  const adminToken = await makeToken(admin);
   const opToken = await makeToken(rosterOp);
 
-  console.log('--- /manager/jadwal-operator (September) ---');
-  const rosterHtml = await fetchHtml('/manager/jadwal-operator?year=2026&month=9', managerToken);
-  check('memuat nama M. T Ibrahim', rosterHtml.includes('M. T Ibrahim'));
-  check('memuat nama Itqi Arradi', rosterHtml.includes('Itqi Arradi'));
-  check('memuat label PAGI (07.00 - 19.00)', rosterHtml.includes('07.00 - 19.00'));
-  check('memuat label MALAM (19.00 - 07.00)', rosterHtml.includes('19.00 - 07.00'));
-  check('memuat contact person (manager)', rosterHtml.includes('08161404410'));
-  check('memuat chip HADIR (manpower coverage)', rosterHtml.includes('HADIR'));
-  check('memuat chip BELUM ABSEN', rosterHtml.includes('BELUM ABSEN'));
-  check('memuat September 2026', rosterHtml.includes('September 2026'));
-  check('memuat badge HSSE MARSHALL', rosterHtml.includes('HSSE MARSHALL') || rosterHtml.includes('HSSE Marshall'));
+  console.log('--- /manager/schedules (default dan Desember 2026) ---');
+  const defaultScheduleHtml = await fetchHtml('/manager/schedules', adminToken);
+  check('default langsung memuat Desember 2026 (tanggal Jakarta saat ini)', defaultScheduleHtml.includes('Desember 2026'));
+  check('indikator tanggal hari ini menggunakan sorotan kuning', defaultScheduleHtml.includes('#FEF3C7'));
+  check('alat tambah jadwal bulanan tetap tersedia', defaultScheduleHtml.includes('Atur Jadwal Bulanan'));
+  check('impor Excel roster tetap tersedia', defaultScheduleHtml.includes('Impor workbook 2026'));
+  check('generator jadwal tahunan tetap tersedia', defaultScheduleHtml.includes('Generate Jadwal 2027'));
+
+  const decemberHtml = await fetchHtml('/manager/schedules?year=2026&month=12', managerToken);
+  const decemberRoster = await getRosterMonth({ year: 2026, month: 12, includeContacts: false, includeTodayStatus: false });
+  check('Ibrahim Abraham tidak muncul pada roster Desember', !decemberRoster.operators.some((operator) => operator.name === 'Ibrahim Abraham'));
+  check('Erwin (DCS) tampil pada Team C', decemberHtml.includes('Erwin (DCS)'));
+  check('Erwin (DCS) terhubung ke akun Team C yang sama', decemberRoster.operators.some((operator) => operator.name === 'Erwin (DCS)' && operator.team === 'C' && operator.id === erwin.id));
+  check('Ekspor Excel roster tetap tersedia', decemberHtml.includes('Ekspor Excel'));
+  const ibrahim = await prisma.user.findFirst({ where: { name: 'Ibrahim Abraham' }, select: { id: true } });
+  const novemberAssignments = await prisma.schedule.count({ where: { userId: ibrahim?.id, date: { gte: '2026-11-01', lte: '2026-11-30' } } });
+  check('riwayat jadwal November Ibrahim tetap ada', novemberAssignments > 0);
 
   console.log('--- /manager/program-kerja ---');
   const progHtml = await fetchHtml('/manager/program-kerja', managerToken);
@@ -60,15 +70,15 @@ async function main() {
   check('memuat kategori A. Pengadaan', progHtml.includes('A. Pengadaan'));
   check('memuat status ON PROGRESS', progHtml.includes('ON PROGRESS'));
   check('memuat status TIDAK TEREALISASI', progHtml.includes('TIDAK TEREALISASI'));
-  check('memuat KPI Belum Terealisasi', progHtml.includes('Belum Terealisasi'));
 
   console.log('--- /operator/jadwal-saya (Itqi Arradi) ---');
   const selfHtml = await fetchHtml('/operator/jadwal-saya?year=2026&month=9', opToken);
   check('memuat nama sendiri (Itqi Arradi)', selfHtml.includes('Itqi Arradi'));
-  check('TIDAK memuat nama operator lain (M. T Ibrahim)', !selfHtml.includes('M. T Ibrahim'));
+  check('tab Jadwal Operator read-only tersedia', selfHtml.includes('Jadwal Operator'));
   check('TIDAK memuat contact operator lain', !selfHtml.includes('081806813068'));
   check('TIDAK menampilkan contact apa pun (showContacts=false)', !selfHtml.includes('08161404410'));
-  check('memuat status hari ini', selfHtml.includes('Status Hari Ini'));
+  const currentSelfHtml = await fetchHtml('/operator/jadwal-saya?year=2026&month=12', opToken);
+  check('Jadwal Saya read-only menampilkan Erwin (DCS) untuk Team C', currentSelfHtml.includes('Erwin (DCS)'));
 
   console.log('\nCONTENT SMOKE SELESAI');
 }

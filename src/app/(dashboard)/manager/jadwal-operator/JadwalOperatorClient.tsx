@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, CalendarDays, Download, Search, ShieldCheck } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -33,6 +33,16 @@ function nextMonth(year: number, month: number) {
   return month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
 }
 
+function currentJakartaDateKey(): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+  return `${year}-${month}-${day}`;
+}
+
 export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPlan }: JadwalOperatorClientProps) {
   const router = useRouter();
   const [operatorFilter, setOperatorFilter] = useState('all');
@@ -40,6 +50,25 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
   const [teamFilter, setTeamFilter] = useState('all');
   const [nameSearch, setNameSearch] = useState('');
   const [view, setView] = useState<'matrix' | 'calendar'>('matrix');
+  const openedDate = useRef<string | null>(null);
+
+  useEffect(() => {
+    openedDate.current = currentJakartaDateKey();
+    const timer = window.setInterval(() => {
+      const currentDate = currentJakartaDateKey();
+      if (openedDate.current && currentDate !== openedDate.current) {
+        const [year, month] = currentDate.split('-').map(Number);
+        const [openedYear, openedMonthNumber] = openedDate.current.split('-').map(Number);
+        if (year !== openedYear || month !== openedMonthNumber) {
+          router.replace(`/manager/schedules?year=${year}&month=${month}&plan=${rosterPlan}`);
+        } else {
+          router.refresh();
+        }
+        openedDate.current = currentDate;
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [router, rosterPlan]);
 
   const availableYears = useMemo(
     () => Array.from(new Set([data.year, ...data.availableMonths.map(({ year }) => year)])).sort((a, b) => a - b),
@@ -64,7 +93,7 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
   }, [data.operators, operatorFilter, shiftFilter, teamFilter, nameSearch]);
 
   function navigate(target: { year: number; month: number; plan?: 'STANDARD' | 'TA2026' | 'RAFI' }) {
-    router.push(`/manager/jadwal-operator?year=${target.year}&month=${target.month}&plan=${target.plan ?? rosterPlan}`);
+    router.push(`/manager/schedules?year=${target.year}&month=${target.month}&plan=${target.plan ?? rosterPlan}`);
   }
 
   const coverageMax = Math.max(1, ...data.coverage.map((c) => Math.max(c.pagi, c.malam)));
@@ -98,7 +127,7 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
             </div>
             <div>
               <div className="text-[10px] font-black tracking-wider uppercase text-[#1769AA]">
-                Jadwal Operator
+                Roster Operator
               </div>
               <div className="text-xl sm:text-2xl font-black text-[#092B57] tracking-tight leading-tight">
                 {monthNames[data.month - 1]} {data.year}
@@ -135,8 +164,8 @@ export function JadwalOperatorClient({ data, monthNames, showContacts, rosterPla
               </button>
               <button
                 onClick={() => {
-                  const now = new Date();
-                  navigate({ year: now.getFullYear(), month: now.getMonth() + 1 });
+                  const [year, month] = currentJakartaDateKey().split('-').map(Number);
+                  navigate({ year, month });
                 }}
                 className="px-3 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 border-x border-[#CBD7E6] cursor-pointer whitespace-nowrap"
               >

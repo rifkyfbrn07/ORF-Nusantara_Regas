@@ -25,7 +25,7 @@ const userPaths = () => {
   revalidatePath('/operator/requests');
   revalidatePath('/manager/requests');
   revalidatePath('/manager/operators');
-  revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
   revalidatePath('/operator/roster');
 };
 

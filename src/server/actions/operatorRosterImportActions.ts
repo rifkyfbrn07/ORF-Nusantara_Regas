@@ -211,7 +211,7 @@ export async function importOperatorRosterAction(input: unknown) {
       return { standardUpserted, scenarioUpserted };
     }, { maxWait: 10000, timeout: 120000 });
 
-    for (const path of ['/manager/jadwal-operator', '/manager/schedules', '/operator/jadwal-saya', '/manager/dashboard', '/operator/dashboard']) revalidatePath(path);
+    for (const path of ['/manager/schedules', '/operator/jadwal-saya', '/manager/dashboard', '/operator/dashboard']) revalidatePath(path);
     return { success: true as const, ...result, rosterOnlyNames: resolved.snapshots };
   } catch (error) {
     return { success: false as const, errors: [error instanceof Error ? error.message : 'Gagal mengimpor roster operator.'] };

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { getFinalScheduleStates, getApprovedLeaveOverlay } from '@/server/services/workStatisticsService';
 import { getOperatorRosterPlanMonth, getRosterMonth } from '@/server/services/rosterService';
 import { JadwalSayaClient } from './JadwalSayaClient';
+import { formatJakartaDate } from '@/lib/time';
 
 interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -20,14 +21,15 @@ export default async function OperatorJadwalSayaPage({ searchParams }: PageProps
   const user = await requireAuth();
 
   const params = await searchParams;
-  const now = new Date();
+  const jakartaToday = formatJakartaDate();
+  const [currentYear, currentMonth] = jakartaToday.split('-').map(Number);
   const year = clamp(
     typeof params.year === 'string' ? Number(params.year) : NaN,
-    2020, 2100, now.getFullYear()
+    2020, 2100, currentYear
   );
   const month = clamp(
     typeof params.month === 'string' ? Number(params.month) : NaN,
-    1, 12, now.getMonth() + 1
+    1, 12, currentMonth
   );
   const rosterPlan = typeof params.plan === 'string' && ['TA2026', 'RAFI'].includes(params.plan) ? params.plan as 'TA2026' | 'RAFI' : 'STANDARD';
 

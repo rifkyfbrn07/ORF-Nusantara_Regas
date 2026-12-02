@@ -22,7 +22,7 @@ export async function createOperatorAction(input: OperatorCreateInput) {
     revalidatePath('/manager/dashboard');
     revalidatePath('/admin/users');
     revalidatePath('/operator/requests');
-    revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
     revalidatePath('/operator/roster');
 
     return { success: true, operator };
@@ -50,7 +50,7 @@ export async function updateOperatorAction(input: OperatorUpdateInput) {
     revalidatePath('/admin/users');
     revalidatePath('/operator/requests');
     revalidatePath('/manager/requests');
-    revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
     revalidatePath('/operator/roster');
 
     return { success: true, operator };
@@ -69,7 +69,7 @@ export async function toggleOperatorStatusAction(operatorId: string) {
     revalidatePath('/admin/users');
     revalidatePath('/operator/requests');
     revalidatePath('/manager/requests');
-    revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
     revalidatePath('/operator/roster');
 
     return { success: true, operator };

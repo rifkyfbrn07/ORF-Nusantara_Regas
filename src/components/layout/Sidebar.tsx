@@ -87,7 +87,6 @@ export function Sidebar({
       title: 'OPERATIONS',
       items: [
         { label: 'Jadwal Kerja', href: '/manager/schedules', icon: CalendarDays, hasSub: true },
-        { label: 'Jadwal Operator', href: '/manager/jadwal-operator', icon: CalendarClock, hasSub: true },
         { label: 'Absensi', href: '/manager/attendance', icon: Clock, hasSub: true },
         { label: 'Monitoring ORF', href: '/manager/monitoring-orf', icon: Activity },
         { label: 'Monitoring Manpower', href: '/manager/workforce', icon: Grid2X2 },
@@ -136,7 +135,6 @@ export function Sidebar({
       title: 'OPERATIONS',
       items: [
         { label: 'Jadwal Kerja', href: '/manager/schedules', icon: CalendarDays, hasSub: true },
-        { label: 'Jadwal Operator', href: '/manager/jadwal-operator', icon: CalendarClock, hasSub: true },
         { label: 'Absensi', href: '/manager/attendance', icon: Clock, hasSub: true },
         { label: 'Monitoring ORF', href: '/manager/monitoring-orf', icon: Activity },
         { label: 'Monitoring Manpower', href: '/manager/workforce', icon: Grid2X2 },

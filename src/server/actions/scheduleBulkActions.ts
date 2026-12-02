@@ -17,7 +17,6 @@ const ROLES = ['ADMIN'] as const;
 
 function revalidateSchedules() {
   revalidatePath('/manager/schedules');
-  revalidatePath('/manager/jadwal-operator');
   revalidatePath('/manager/dashboard');
   revalidatePath('/manager/workforce');
   revalidatePath('/operator/dashboard');

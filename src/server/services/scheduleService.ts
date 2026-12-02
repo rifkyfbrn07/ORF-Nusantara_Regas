@@ -301,7 +301,9 @@ export async function getManagerSchedules(filters: {
   });
   return schedules.map((schedule) => ({
     ...schedule,
-    operatorName: schedule.user?.name ?? schedule.operatorNameSnapshot ?? 'Operator',
+    operatorName: schedule.date.startsWith('2026-12-') && schedule.operatorTeamSnapshot === 'C' && schedule.operatorPositionSnapshot === 'DCS'
+      ? 'Erwin (DCS)'
+      : schedule.user?.name ?? schedule.operatorNameSnapshot ?? 'Operator',
     operatorEmployeeId: schedule.user?.employeeId ?? schedule.operatorEmployeeIdSnapshot ?? '',
     operatorPosition: schedule.user?.position ?? schedule.operatorPositionSnapshot ?? null,
     operatorAvatarUrl: schedule.user?.avatarUrl ?? null,

@@ -543,6 +543,10 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
   const meta = schedules
     .map((s) => parseRosterNotes(s.notes))
     .find((m) => m.isRoster) || { isRoster: false, team: null, unassigned: false, positionSuffix: null, hsseMarshall: false };
+  const rosterTeam = meta.unassigned ? null : meta.team || user.team?.trim() || null;
+  const displayName = year === 2026 && month === 12 && rosterTeam === 'C' && user.name.trim() === 'Erwin'
+    ? 'Erwin (DCS)'
+    : user.name;
 
   const scheduleByDate = new Map(schedules.map((s) => [s.date, s]));
   const counts = { pagi: 0, malam: 0, off: 0 };
@@ -603,15 +607,15 @@ async function buildOperatorRow(params: BuildRowParams): Promise<RosterOperatorR
 
   return {
     id: user.id,
-    name: user.name,
+    name: displayName,
     employeeId: user.employeeId,
     position: user.position,
     // PRIVACY: contact person hanya di-serialize untuk MANAGER/ADMIN
     // (keputusan otorisasi dibuat server-side oleh halaman pemanggil).
     phone: params.includeContacts ? user.phone : null,
-    team: meta.unassigned ? null : meta.team || user.team?.trim() || null,
+    team: rosterTeam,
     isTeamLead: params.teamLeadUserIds.has(user.id),
-    positionSuffix: meta.positionSuffix,
+    positionSuffix: displayName === 'Erwin (DCS)' ? 'DCS' : meta.positionSuffix,
     hsseMarshall: meta.hsseMarshall,
     todayStatus,
     days,

@@ -117,7 +117,7 @@ export async function processLeaveApprovalAction(input: {
     revalidatePath('/operator/requests');
     revalidatePath('/operator/dashboard');
     revalidatePath('/operator/jadwal-saya');
-    revalidatePath('/manager/jadwal-operator');
+    revalidatePath('/manager/schedules');
     revalidatePath('/notifications');
     revalidatePath('/admin/dashboard');
 

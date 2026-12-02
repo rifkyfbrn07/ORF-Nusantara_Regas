@@ -66,9 +66,10 @@ export async function proxy(request: NextRequest) {
   }
 
   // Non-manager attempting manager area → DENIED, bounce to own workspace
-  const ADMIN_ALLOWED_MANAGER_PATHS = ['/manager/program-kerja', '/manager/jadwal-operator'];
-  // REGAS: ADMIN diizinkan mengakses fitur Program Kerja & Jadwal Operator.
-  // Defense-in-depth tetap berlaku: kedua halaman memverifikasi ulang role
+  const ADMIN_ALLOWED_MANAGER_PATHS = ['/manager/program-kerja', '/manager/jadwal-operator', '/manager/schedules'];
+  // REGAS: ADMIN diizinkan mengakses fitur Program Kerja & Jadwal Kerja.
+  // /manager/jadwal-operator tetap dilewatkan untuk redirect kompatibilitas.
+  // Defense-in-depth tetap berlaku: halaman memverifikasi ulang role
   // via requireRole() dengan claims yang di-rehydrate dari PostgreSQL.
   const isAdminAllowedManagerRoute =
     role === 'ADMIN' &&

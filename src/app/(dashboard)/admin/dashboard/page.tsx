@@ -140,7 +140,6 @@ export default async function AdminDashboardPage() {
     { label: 'Kelola Pengguna', href: '/admin/users', icon: Users, tone: 'bg-blue-50 text-[#0077C8] dark:bg-blue-500/15 dark:text-[#38BDF8]' },
     { label: 'Tambah Pengguna', href: '/admin/users/create', icon: UserPlus, tone: 'bg-purple-50 text-purple-600 dark:bg-purple-500/15 dark:text-purple-400' },
     { label: 'Jadwal Kerja', href: '/manager/schedules', icon: CalendarDays, tone: 'bg-blue-50 text-[#006FB9] dark:bg-blue-500/15 dark:text-blue-400' },
-    { label: 'Jadwal Operator', href: '/manager/jadwal-operator', icon: CalendarClock, tone: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400' },
     { label: 'Program Kerja', href: '/manager/program-kerja', icon: Target, tone: 'bg-orange-50 text-[#F58220] dark:bg-orange-500/15 dark:text-orange-400' },
     { label: 'Notifikasi Personal', href: '/manager/notifications', icon: Bell, tone: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' },
   ];
