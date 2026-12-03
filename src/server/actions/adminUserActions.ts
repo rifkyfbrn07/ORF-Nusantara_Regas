@@ -17,6 +17,7 @@ import {
 import { recordAuditLog } from '@/server/services/auditService';
 import { assertNoPendingLeaveRequestsForRoutingChange } from '@/server/services/leaveService';
 import { getUserDeletionBlockers } from '@/server/services/userDeletionService';
+import { createManagerAccountWithSetupInvite } from '@/server/services/managerAccountService';
 
 const userPaths = () => {
   revalidatePath('/admin/users');
@@ -109,6 +110,21 @@ export async function createAdminUserAction(input: AdminUserCreateInput) {
       return { success: false, error: 'Username, email, atau Employee ID sudah digunakan.' };
     }
     return { success: false, error: 'Gagal membuat akun.' };
+  }
+}
+
+/** Create a Manager through User Management without collecting or exposing a password. */
+export async function createManagerSetupInviteAction(input: unknown) {
+  try {
+    const admin = await requireAdmin();
+    const result = await createManagerAccountWithSetupInvite(admin.id, input);
+    userPaths();
+    return { success: true as const, ...result };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('sudah ada') || message.includes('sudah digunakan') || message.includes('minimal') || message.includes('tidak valid')) return { success: false, error: message };
+    if (message.includes('Unique constraint')) return { success: false, error: 'Username, email, atau Employee ID sudah digunakan.' };
+    return { success: false, error: 'Gagal membuat akun Manager dengan tautan setup.' };
   }
 }
 

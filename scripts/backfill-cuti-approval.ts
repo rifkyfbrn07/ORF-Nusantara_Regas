@@ -6,12 +6,11 @@
  *
  * Pemetaan (berdasarkan roster resmi ORF — lihat prisma/regasDataRoster.ts):
  *   - Team A: Reviewer = Itqi Arradi, Team Lead = M. T Ibrahim (Supervisor/Lead Operator).
- *   - Team B: Reviewer = Qoni Fahman, Team Lead = Manager (belum ada Supervisor di roster B).
- *   - Team C: Reviewer = Erwin Maulana, Team Lead = Manager (belum ada Supervisor di roster C).
+ *   - Team B: Reviewer = Qoni Fahman, Team Lead = M. T Ibrahim.
+ *   - Team C: Reviewer = Andri Lusanto, Team Lead = M. T Ibrahim.
  *
- * Catatan: Tim B & C belum memiliki Supervisor/Lead Operator eksplisit pada roster 2026.
- *   Untuk sementara Team Lead mereka diarahkan ke user MANAGER aktif. Admin disarankan
- *   menetapkan Team Lead khusus per tim lewat konfigurasi TeamConfig bila sudah tersedia.
+ * Tahap final Manager dipetakan eksplisit ke Yosep Ismail Zulkarnain; jangan memilih
+ * Manager secara acak karena akun Manager lain tidak otomatis menjadi final approver.
  *
  * Jalankan: npx tsx scripts/backfill-cuti-approval.ts
  */
@@ -20,8 +19,8 @@ const prisma = new PrismaClient();
 
 const TEAM_CONFIGS: Array<{ code: string; name: string; reviewerName: string; teamLeadName: string | null }> = [
   { code: 'A', name: 'Team A', reviewerName: 'Itqi Arradi', teamLeadName: 'M. T Ibrahim' },
-  { code: 'B', name: 'Team B', reviewerName: 'Qoni Fahman', teamLeadName: null },
-  { code: 'C', name: 'Team C', reviewerName: 'Erwin Maulana', teamLeadName: null },
+  { code: 'B', name: 'Team B', reviewerName: 'Qoni Fahman', teamLeadName: 'M. T Ibrahim' },
+  { code: 'C', name: 'Team C', reviewerName: 'Andri Lusanto', teamLeadName: 'M. T Ibrahim' },
 ];
 
 async function main() {
@@ -57,29 +56,31 @@ async function main() {
 
   // 2. Resolve nama -> user
   const resolveByName = async (name: string) => {
-    const u = await prisma.user.findFirst({ where: { name }, select: { id: true } });
+    const u = await prisma.user.findFirst({ where: { name, isActive: true, archivedAt: null, role: { in: ['OPERATOR', 'LEAD_OPERATOR'] } }, select: { id: true } });
     return u?.id ?? null;
   };
-  const manager = await prisma.user.findFirst({ where: { role: 'MANAGER', isActive: true }, select: { id: true } });
+  const manager = await prisma.user.findFirst({ where: { name: 'Yosep Ismail Zulkarnain', role: 'MANAGER', isActive: true }, select: { id: true } });
+  if (!manager) throw new Error('Manager final approver aktif Yosep Ismail Zulkarnain tidak ditemukan. Tidak ada routing yang diubah.');
 
   // 3. Upsert TeamConfig
   for (const cfg of TEAM_CONFIGS) {
     const reviewerId = await resolveByName(cfg.reviewerName);
-    const teamLeadId = cfg.teamLeadName ? await resolveByName(cfg.teamLeadName) : manager?.id ?? null;
+    const teamLeadId = cfg.teamLeadName ? await resolveByName(cfg.teamLeadName) : null;
+    if (!reviewerId || !teamLeadId) throw new Error(`Approver aktif untuk Tim ${cfg.code} belum lengkap. Konfigurasi belum diubah.`);
     const row = await prisma.teamConfig.upsert({
       where: { code: cfg.code },
       update: {
         name: cfg.name,
         reviewerId,
         teamLeadId,
-        managerId: manager?.id ?? null,
+        managerId: manager.id,
       },
       create: {
         code: cfg.code,
         name: cfg.name,
         reviewerId,
         teamLeadId,
-        managerId: manager?.id ?? null,
+        managerId: manager.id,
       },
     });
     console.log(

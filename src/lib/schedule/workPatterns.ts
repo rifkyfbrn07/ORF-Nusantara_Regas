@@ -2,7 +2,7 @@
  * WORK PATTERN — pola kerja berbasis POSITION/JOB FUNCTION (bukan role).
  *
  * REGULAR (Shift Operator — DCS/Operator):
- *   6 hari kerja: 3 Pagi → 3 Malam, lalu 4 Off  (siklus 10 hari, repeat)
+ *   8 hari kerja: 4 Pagi → 4 Malam, lalu 4 Off (siklus 12 hari, repeat)
  *
  * FIELD (Pemantau Lapangan):
  *   4 hari kerja: 4 Pagi, lalu 2 Off            (siklus 6 hari, repeat)
@@ -20,9 +20,9 @@ export interface WorkPattern {
 export const WORK_PATTERNS: Record<'REGULAR' | 'FIELD', WorkPattern> = {
   REGULAR: {
     key: 'REGULAR',
-    label: 'Regular Shift Operator',
-    description: '6 hari kerja → 3 Pagi, 3 Malam, lalu 4 Off (siklus 10 hari)',
-    cycle: ['PAGI', 'PAGI', 'PAGI', 'MALAM', 'MALAM', 'MALAM', 'OFF', 'OFF', 'OFF', 'OFF'],
+    label: 'ORF Shift 4-4-4',
+    description: '4 hari Pagi → 4 hari Malam → 4 hari Off (siklus 12 hari)',
+    cycle: ['PAGI', 'PAGI', 'PAGI', 'PAGI', 'MALAM', 'MALAM', 'MALAM', 'MALAM', 'OFF', 'OFF', 'OFF', 'OFF'],
   },
   FIELD: {
     key: 'FIELD',
@@ -40,7 +40,8 @@ export function generatePatternShifts(
 ): PatternShift[] {
   const result: PatternShift[] = [];
   for (let i = 0; i < days; i++) {
-    result.push(pattern.cycle[(startOffset + i + pattern.cycle.length * 1000) % pattern.cycle.length]);
+    const offset = ((Math.trunc(startOffset) + i) % pattern.cycle.length + pattern.cycle.length) % pattern.cycle.length;
+    result.push(pattern.cycle[offset]);
   }
   return result;
 }

@@ -57,6 +57,7 @@ export interface BulkAddParams {
   shiftId?: string; // untuk SINGLE_SHIFT
   patternKey?: 'REGULAR' | 'FIELD';
   patternOffset?: number;
+  patternOffsets?: Record<string, number>;
   weekdays?: number[]; // 0=Min..6=Sab (kosong = semua hari)
   notes?: string;
   creatorId: string;
@@ -69,6 +70,14 @@ export async function bulkCreateSchedules(params: BulkAddParams): Promise<BulkSc
 
   const orfShifts = await getOrfShiftMap();
   const pattern = params.patternKey ? WORK_PATTERNS[params.patternKey] : null;
+  if (pattern) {
+    for (const operatorId of params.operatorIds) {
+      const offset = params.patternOffsets?.[operatorId] ?? params.patternOffset ?? 0;
+      if (!Number.isInteger(offset) || offset < 0 || offset >= pattern.cycle.length) {
+        throw new Error(`Offset siklus untuk operator tidak valid (gunakan 1–${pattern.cycle.length}).`);
+      }
+    }
+  }
 
   // ATOMIC: seluruh pembuatan massal (mungkin banyak operator x banyak tanggal)
   // ditulis dalam SATU transaction — gagal di tengah → rollback (tidak ada
@@ -86,7 +95,7 @@ export async function bulkCreateSchedules(params: BulkAddParams): Promise<BulkSc
       const operator = operatorById.get(operatorId);
       if (!operator) throw new Error('Operator yang dipilih tidak ditemukan.');
       const patternShifts = pattern
-        ? generatePatternShifts(pattern, dates.length, params.patternOffset || 0)
+        ? generatePatternShifts(pattern, dates.length, params.patternOffsets?.[operatorId] ?? params.patternOffset ?? 0)
         : null;
 
       for (let i = 0; i < dates.length; i++) {

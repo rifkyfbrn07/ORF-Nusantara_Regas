@@ -226,7 +226,7 @@ export async function GET(req: NextRequest) {
       managerSummary,
       approvalReference: leaveRequest.id,
       reviewerSummary: isLegacyWorkflow
-        ? approvalSummary('Reviewer', 'REVIEWER', reviewerApproverId, leaveRequest.reviewerApprovedAt, leaveRequest.reviewerNote, leaveRequest.reviewerRole)
+        ? approvalSummary('Team Reviewer', 'REVIEWER', reviewerApproverId, leaveRequest.reviewerApprovedAt, leaveRequest.reviewerNote, leaveRequest.reviewerRole)
         : approvalSummary('Team Lead', 'GLOBAL_TEAM_LEAD', teamLeadApproverId, leaveRequest.teamLeadApprovedAt, leaveRequest.teamLeadNote, leaveRequest.teamLeadRole),
       teamLeadSummary: isLegacyWorkflow
         ? approvalSummary('Team Lead', 'TEAM_LEAD', teamLeadApproverId, leaveRequest.teamLeadApprovedAt, leaveRequest.teamLeadNote, leaveRequest.teamLeadRole)

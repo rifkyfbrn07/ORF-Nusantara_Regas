@@ -151,13 +151,13 @@ export function ManagerRequestsClient({
     if (r.status === 'APPROVED') return 'Disetujui';
     if (r.status === 'REJECTED') return 'Ditolak';
     const map: Record<string, string> = {
-      REVIEWER: 'Menunggu Reviewer',
+      REVIEWER: 'Menunggu Team Reviewer',
       TEAM_LEAD: 'Menunggu Team Lead',
       GLOBAL_TEAM_LEAD: 'Menunggu Team Lead',
       LEAD_OPERATOR: 'Menunggu Lead Operator',
       MANAGER: 'Menunggu Manager',
     };
-    return map[r.approvalStage || 'REVIEWER'] || 'Menunggu Reviewer';
+    return map[r.approvalStage || 'REVIEWER'] || 'Menunggu Team Reviewer';
   };
 
   const canActOnStage = (r: ManagerLeaveRequestItem) => {
@@ -588,7 +588,7 @@ export function ManagerRequestsClient({
                           <td className="px-5 py-3.5 text-[10px] text-slate-500 max-w-xs">
                             <div className="space-y-1">
                               {(r.approvalStage === 'REVIEWER' || r.approvalStage === 'TEAM_LEAD' || r.reviewerApprovedAt ? [
-                                { key: 'REVIEWER', label: 'Reviewer', name: r.reviewerName, at: r.reviewerApprovedAt, note: r.reviewerNote },
+                                { key: 'REVIEWER', label: 'Team Reviewer', name: r.reviewerName, at: r.reviewerApprovedAt, note: r.reviewerNote },
                                 { key: 'TEAM_LEAD', label: 'Team Lead', name: r.teamLeadName, at: r.teamLeadApprovedAt, note: r.teamLeadNote },
                                 { key: 'MANAGER', label: 'Manager', name: r.managerName, at: r.managerApprovedAt, note: r.managerNote },
                               ] : [

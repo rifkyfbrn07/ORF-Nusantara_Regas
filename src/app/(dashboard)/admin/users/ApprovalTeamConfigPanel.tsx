@@ -51,7 +51,7 @@ function accountIsValid(
 ) {
   const user = users.find((item) => item.id === id);
   if (!user || !user.isActive || user.role === 'ADMIN') return false;
-  if (stage === 'teamLead' && id === managerId) return false;
+  if ((stage === 'teamLead' || stage === 'reviewer') && (id === managerId || user.role === 'MANAGER')) return false;
   return stage !== 'manager' || user.role === 'MANAGER';
 }
 
@@ -151,13 +151,13 @@ export function ApprovalTeamConfigPanel({
         <h2 className="mt-1 text-sm font-black text-[#092B57]">Pemetaan Reviewer, Team Lead, dan Manager</h2>
         <p className="mt-1 text-[11px] text-slate-500">
           Pilih akun secara eksplisit. Hubungan disimpan menggunakan User ID; akun Admin tidak dapat menjadi approver.
-          Reviewer dan Team Lead merupakan penugasan approval terpisah dari role akun utama.
+          Tahap pengajuan baru: Team Reviewer → Team Lead → Manager. Ketiga approver harus berbeda; Manager harus ber-role MANAGER.
         </p>
       </div>
 
       <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5">
-        <h3 className="text-xs font-black text-[#092B57]">Global Team Leader — semua tim</h3>
-        <p className="mt-1 text-[10px] text-slate-600">Akun yang dipetakan harus bernama persis M. T. Ibrahim dan berstatus aktif non-Admin.</p>
+        <h3 className="text-xs font-black text-[#092B57]">Global Team Leader (alur lama)</h3>
+        <p className="mt-1 text-[10px] text-slate-600">Dipakai untuk pengajuan historis yang masih menunggu tahap Global Team Leader. Pengajuan baru memakai Team Reviewer per tim.</p>
         <div className="mt-2 flex flex-col gap-2 sm:flex-row">
           <select value={globalLeaderValue} onChange={(event) => setGlobalLeaderValue(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
             <option value="">Belum dipetakan</option>
@@ -186,8 +186,9 @@ export function ApprovalTeamConfigPanel({
             const config = configByTeam.get(team);
             const form = forms[team] || { reviewerId: '', teamLeadId: '', managerId: '', leadOperatorId: '' };
             const missing = [
-              !globalTeamLeaderId || !globalLeaderOptions.some((user) => user.id === globalTeamLeaderId) ? 'Global Team Lead' : null,
-              !leadOperatorOptions.some((user) => user.id === form.leadOperatorId) ? 'Lead Operator' : null,
+              !accountIsValid(form.reviewerId, 'reviewer', users, form.managerId) ? 'Team Reviewer' : null,
+              !accountIsValid(form.teamLeadId, 'teamLead', users, form.managerId) ? 'Team Lead' : null,
+              form.reviewerId && form.reviewerId === form.teamLeadId ? 'Team Reviewer dan Team Lead harus berbeda' : null,
               !accountIsValid(form.managerId, 'manager', users) ? 'Manager' : null,
             ].filter((label): label is string => Boolean(label));
 
@@ -209,14 +210,14 @@ export function ApprovalTeamConfigPanel({
                   )}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {renderSelect(team, 'reviewerId', 'Reviewer', approverOptions)}
+                  {renderSelect(team, 'reviewerId', 'Team Reviewer', approverOptions)}
                   {renderSelect(team, 'teamLeadId', 'Team Lead', approverOptions)}
                   {renderSelect(team, 'managerId', 'Manager (role MANAGER)', managerOptions)}
                   {renderSelect(team, 'leadOperatorId', 'Lead Operator (role LEAD_OPERATOR)', leadOperatorOptions)}
                 </div>
                 {missing.length > 0 && (
                   <p className="mt-2 text-[10px] font-semibold text-amber-800">
-                    Belum valid: {missing.join(', ')}. Pengajuan cuti baru belum dapat diajukan. Pengajuan yang sudah menunggu tahap Team Lead tetap tersimpan; setelah mapping dilengkapi, Team Lead akan menerima notifikasi dan dapat memprosesnya.
+                    Belum valid: {missing.join(', ')}. Pengajuan baru belum dapat diajukan. Pengajuan yang sudah menunggu tahap terkait tetap tersimpan sampai mapping dilengkapi.
                   </p>
                 )}
                 <button

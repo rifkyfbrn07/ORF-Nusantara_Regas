@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarPlus, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { bulkAddSchedulesAction } from '@/server/actions/scheduleBulkActions';
-import { WORK_PATTERNS, patternShiftLabel } from '@/lib/schedule/workPatterns';
+import { WORK_PATTERNS, generatePatternShifts, patternShiftLabel } from '@/lib/schedule/workPatterns';
 
 interface Option {
   id: string;
@@ -39,7 +39,8 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
   const [weekdays, setWeekdays] = useState<number[]>([]);
   const [shiftId, setShiftId] = useState('');
   const [patternKey, setPatternKey] = useState<'REGULAR' | 'FIELD'>('REGULAR');
-  const [patternOffset, setPatternOffset] = useState(0);
+  const [patternOffsets, setPatternOffsets] = useState<Record<string, number>>({});
+  const [previewedSignature, setPreviewedSignature] = useState<string | null>(null);
   const [locationId, setLocationId] = useState(locations[0]?.id || '');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
@@ -47,6 +48,21 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const pattern = WORK_PATTERNS[patternKey];
+  const selectedOperators = operators.filter((operator) => operatorIds.includes(operator.id));
+  const currentSignature = JSON.stringify({ operatorIds, startDate, endDate, mode, patternKey, patternOffsets, shiftId, locationId, notes, weekdays });
+  const previewIsCurrent = previewedSignature === currentSignature;
+  const preview = useMemo(() => {
+    if (!startDate || !endDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || startDate > endDate) return [];
+    const start = new Date(`${startDate}T00:00:00.000Z`);
+    const end = new Date(`${endDate}T00:00:00.000Z`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [];
+    const dayCount = Math.min(24, Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1);
+    return Array.from({ length: dayCount }, (_, index) => {
+      const date = new Date(start);
+      date.setUTCDate(date.getUTCDate() + index);
+      return date.toISOString().slice(0, 10);
+    });
+  }, [startDate, endDate]);
 
   function toggleOperator(id: string) {
     setOperatorIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -64,6 +80,10 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
       setError('Rentang tanggal tidak valid.');
       return;
     }
+    if (mode === 'PATTERN' && !previewIsCurrent) {
+      setPreviewedSignature(currentSignature);
+      return;
+    }
     setLoading(true);
     try {
       const res = await bulkAddSchedulesAction({
@@ -74,7 +94,7 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
         mode,
         shiftId: mode === 'SINGLE_SHIFT' ? shiftId : undefined,
         patternKey: mode === 'PATTERN' ? patternKey : undefined,
-        patternOffset: mode === 'PATTERN' ? patternOffset : undefined,
+        patternOffsets: mode === 'PATTERN' ? Object.fromEntries(operatorIds.map((id) => [id, patternOffsets[id] ?? 0])) : undefined,
         weekdays: mode === 'SINGLE_SHIFT' ? weekdays : undefined,
         notes: notes.trim() || undefined,
       });
@@ -83,6 +103,7 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
         return;
       }
       setSuccessMsg(`Berhasil: ${res.result.created} jadwal baru dibuat, ${res.result.updated} diperbarui.`);
+      setPreviewedSignature(null);
       router.refresh();
     } finally {
       setLoading(false);
@@ -112,7 +133,7 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
             className="px-4 py-2 text-xs font-bold rounded-lg bg-[#123B6D] text-white hover:bg-[#0F315A] disabled:opacity-60 flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Generate Jadwal
+            {mode === 'PATTERN' && !previewIsCurrent ? 'Tampilkan Preview' : 'Generate Jadwal'}
           </button>
         </div>
       }
@@ -237,7 +258,7 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
                   value={patternKey}
                   onChange={(e) => {
                     setPatternKey(e.target.value as 'REGULAR' | 'FIELD');
-                    setPatternOffset(0);
+                    setPreviewedSignature(null);
                   }}
                 >
                   <option value="REGULAR">{WORK_PATTERNS.REGULAR.label}</option>
@@ -247,25 +268,54 @@ export function ScheduleBulkAddModal({ open, onClose, operators, shifts, locatio
               </div>
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">
-                  Titik Awal Siklus (offset)
+                  Titik Awal Siklus per Operator (offset)
                 </label>
-                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                  {pattern.cycle.map((s, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => setPatternOffset(i)}
-                      className={`px-2 py-1 rounded-lg text-[10.5px] font-black border transition cursor-pointer ${
-                        patternOffset === i
-                          ? 'bg-[#123B6D] text-white border-[#123B6D]'
-                          : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      {i + 1}. {patternShiftLabel(s)}
-                    </button>
+                <div className="space-y-2 max-h-40 overflow-y-auto">
+                  {selectedOperators.map((operator) => (
+                    <div key={operator.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                      <span className="truncate text-[11px] font-semibold text-slate-700">{operator.label}</span>
+                      <select
+                        className="field w-40 shrink-0"
+                        value={patternOffsets[operator.id] ?? 0}
+                        onChange={(e) => setPatternOffsets((prev) => ({ ...prev, [operator.id]: Number(e.target.value) }))}
+                      >
+                        {pattern.cycle.map((shift, index) => (
+                          <option key={index} value={index}>{index + 1}. {patternShiftLabel(shift)}</option>
+                        ))}
+                      </select>
+                    </div>
                   ))}
+                  {selectedOperators.length === 0 && <p className="text-[10px] text-slate-400">Pilih operator untuk mengatur offset.</p>}
                 </div>
               </div>
+            </div>
+            <div className="rounded-xl border border-[#B8D7F0] bg-[#F5FAFE] p-3">
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#123B6D]">
+                {previewIsCurrent ? 'Preview 24 Hari Pertama' : 'Preview Sebelum Simpan'}
+              </p>
+              {selectedOperators.length === 0 || !startDate ? (
+                <p className="text-[11px] text-slate-500">Pilih operator dan tanggal mulai untuk melihat preview.</p>
+              ) : (
+                <div className="max-h-56 space-y-2 overflow-y-auto">
+                  {selectedOperators.map((operator) => {
+                    const shifts = generatePatternShifts(pattern, preview.length, patternOffsets[operator.id] ?? 0);
+                    return (
+                      <div key={operator.id}>
+                        <p className="mb-1 text-[10px] font-bold text-slate-700">{operator.label}</p>
+                        <div className="grid grid-cols-4 gap-1 sm:grid-cols-6">
+                          {preview.map((date, index) => (
+                            <div key={date} className="rounded-md border border-slate-200 bg-white px-1.5 py-1 text-center">
+                              <div className="text-[9px] text-slate-400">{date.slice(5)}</div>
+                              <div className="text-[10px] font-black text-[#123B6D]">{patternShiftLabel(shifts[index])}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {previewIsCurrent && <p className="mt-2 text-[10px] font-semibold text-emerald-700">Preview ini siap disimpan. Perubahan input akan meminta preview ulang.</p>}
             </div>
           </>
         )}

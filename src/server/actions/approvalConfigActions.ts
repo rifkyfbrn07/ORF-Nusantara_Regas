@@ -41,6 +41,12 @@ export async function updateTeamApprovalConfigAction(input: {
     if (input.teamLeadId.trim() && input.teamLeadId.trim() === input.managerId.trim()) {
       return { success: false, error: 'Team Lead harus berbeda dari Manager agar tahap persetujuan tidak digabung.' };
     }
+    if (input.reviewerId.trim() && input.reviewerId.trim() === input.teamLeadId.trim()) {
+      return { success: false, error: 'Team Reviewer harus berbeda dari Team Lead agar kedua tahap persetujuan tetap berurutan.' };
+    }
+    if (input.reviewerId.trim() && input.reviewerId.trim() === input.managerId.trim()) {
+      return { success: false, error: 'Team Reviewer harus berbeda dari Manager.' };
+    }
     const accounts = await prisma.user.findMany({
       where: { id: { in: assignments.map(({ id }) => id) } },
       select: { id: true, role: true, isActive: true },
@@ -54,6 +60,9 @@ export async function updateTeamApprovalConfigAction(input: {
       if (assignment.requiresManager && account.role !== Role.MANAGER) {
         return { success: false, error: 'Manager harus dipetakan ke akun dengan role MANAGER.' };
       }
+      if (!assignment.requiresManager && account.role === Role.MANAGER) {
+        return { success: false, error: `${assignment.label} harus dipetakan ke akun aktif non-Manager agar tahap approval tetap terpisah.` };
+      }
     }
     const leadOperator = input.leadOperatorId?.trim()
       ? await prisma.user.findUnique({ where: { id: input.leadOperatorId.trim() }, select: { role: true, isActive: true } })
@@ -62,12 +71,13 @@ export async function updateTeamApprovalConfigAction(input: {
       return { success: false, error: 'Lead Operator harus akun aktif dengan role LEAD_OPERATOR.' };
     }
 
+    let notifiedWaitingReviewerRequests = 0;
     let notifiedWaitingTeamLeadRequests = 0;
     let notifiedWaitingLeadOperatorRequests = 0;
     await prisma.$transaction(async (tx) => {
       const previousConfig = await tx.teamConfig.findUnique({
         where: { code: team },
-        select: { teamLeadId: true, leadOperatorId: true },
+        select: { reviewerId: true, teamLeadId: true, leadOperatorId: true },
       });
       const config = await tx.teamConfig.upsert({
         where: { code: team },
@@ -87,6 +97,23 @@ export async function updateTeamApprovalConfigAction(input: {
         },
         select: { id: true },
       });
+      const nextReviewerId = input.reviewerId.trim() || null;
+      if (nextReviewerId && previousConfig?.reviewerId !== nextReviewerId) {
+        const waitingRequests = await tx.leaveRequest.findMany({
+          where: { status: 'PENDING', approvalStage: 'REVIEWER', user: { team } },
+          select: { id: true, type: true, startDate: true, endDate: true, user: { select: { name: true } } },
+        });
+        notifiedWaitingReviewerRequests = waitingRequests.length;
+        for (const request of waitingRequests) {
+          await createNotification({
+            userId: nextReviewerId,
+            type: 'LEAVE_STATUS',
+            title: `Pengajuan ${request.type} menunggu persetujuan Team Reviewer`,
+            message: `Permohonan ${request.type} ${request.user.name} (${request.startDate} s/d ${request.endDate}) menunggu persetujuan Team Reviewer Tim ${team}.`,
+            link: '/approval-inbox',
+          }, tx);
+        }
+      }
       const nextTeamLeadId = input.teamLeadId.trim() || null;
       if (nextTeamLeadId && previousConfig?.teamLeadId !== nextTeamLeadId) {
         const waitingRequests = await tx.leaveRequest.findMany({
@@ -138,6 +165,7 @@ export async function updateTeamApprovalConfigAction(input: {
           managerId: input.managerId.trim() || null,
           leadOperatorId: input.leadOperatorId?.trim() || null,
           notifiedWaitingTeamLeadRequests,
+          notifiedWaitingReviewerRequests,
           notifiedWaitingLeadOperatorRequests,
         },
       }, tx);

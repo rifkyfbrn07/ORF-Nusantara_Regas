@@ -236,6 +236,10 @@ export const adminUserCreateSchema = adminUserBaseSchema.refine(
   { message: 'Konfirmasi kata sandi tidak sama', path: ['confirmPassword'] }
 );
 
+export const adminManagerSetupSchema = adminUserBaseSchema
+  .omit({ password: true, confirmPassword: true, role: true, avatarUrl: true })
+  .extend({ role: z.literal('MANAGER') });
+
 export const adminUserUpdateSchema = adminUserBaseSchema
   .omit({ password: true, confirmPassword: true })
   .extend({

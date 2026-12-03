@@ -51,6 +51,7 @@ export interface BulkAddActionInput {
   shiftId?: string;
   patternKey?: 'REGULAR' | 'FIELD';
   patternOffset?: number;
+  patternOffsets?: Record<string, number>;
   weekdays?: number[];
   notes?: string;
 }
@@ -72,6 +73,15 @@ export async function bulkAddSchedulesAction(input: BulkAddActionInput) {
     }
     if (input.mode === 'PATTERN' && !input.patternKey) {
       return { success: false as const, error: 'Work pattern wajib dipilih.' };
+    }
+    if (input.mode === 'PATTERN' && input.patternKey) {
+      const cycleLength = input.patternKey === 'REGULAR' ? 12 : 6;
+      for (const operatorId of input.operatorIds) {
+        const offset = input.patternOffsets?.[operatorId] ?? input.patternOffset ?? 0;
+        if (!Number.isInteger(offset) || offset < 0 || offset >= cycleLength) {
+          return { success: false as const, error: `Offset siklus harus berada antara 1 dan ${cycleLength}.` };
+        }
+      }
     }
     const result = await bulkCreateSchedules({ ...input, creatorId: user.id });
     revalidateSchedules();

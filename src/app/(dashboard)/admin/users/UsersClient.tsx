@@ -2,12 +2,12 @@
 
 import React, { useMemo, useState, useTransition } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Trash2, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
+import { AlertTriangle, Copy, Edit2, Filter, HardHat, KeyRound, Power, Search, Shield, Trash2, Upload, UserCog, UserPlus, UserX, Users, UserCheck } from 'lucide-react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { Modal } from '@/components/ui/Modal';
-import { createAdminUserAction, deleteAdminUserAction, getAdminUserDeletionPreviewAction, resetAdminUserPasswordAction, toggleAdminUserStatusAction, updateAdminUserAction } from '@/server/actions/adminUserActions';
+import { createAdminUserAction, createManagerSetupInviteAction, deleteAdminUserAction, getAdminUserDeletionPreviewAction, resetAdminUserPasswordAction, toggleAdminUserStatusAction, updateAdminUserAction } from '@/server/actions/adminUserActions';
 import { ApprovalTeamConfigPanel } from './ApprovalTeamConfigPanel';
 
 type UserRole = 'ADMIN' | 'MANAGER' | 'LEAD_OPERATOR' | 'OPERATOR';
@@ -141,6 +141,7 @@ export default function UsersClient({
   const [creating, setCreating] = useState(false);
   const [resetUser, setResetUser] = useState<UserItem | null>(null);
   const [resetPassword, setResetPassword] = useState('');
+  const [setupInvite, setSetupInvite] = useState<{ name: string; username: string; url: string } | null>(null);
   const [deleteUser, setDeleteUser] = useState<UserItem | null>(null);
   const [deleteRelations, setDeleteRelations] = useState<UserDeletionRelation[] | null>(null);
   const [deletePreviewBusy, setDeletePreviewBusy] = useState(false);
@@ -195,7 +196,7 @@ const setField = <K extends keyof UserForm>(key: K, value: UserForm[K]) => setFo
     if (!form.username.trim() || !/^[a-zA-Z0-9._-]{3,30}$/.test(form.username.trim())) {
       return toast.error('Username 3–30 karakter, hanya huruf, angka, titik, garis bawah, atau strip.');
     }
-    if (creating) {
+    if (creating && form.role !== 'MANAGER') {
       if (form.password.length < 8) return toast.error('Kata sandi minimal 8 karakter.');
       if (form.password !== form.confirmPassword) return toast.error('Konfirmasi kata sandi tidak cocok.');
     }
@@ -215,7 +216,20 @@ const setField = <K extends keyof UserForm>(key: K, value: UserForm[K]) => setFo
             avatarUrl: form.avatarUrl || undefined,
             isActive: form.isActive,
           })
-        : await createAdminUserAction({
+        : creating && form.role === 'MANAGER'
+          ? await createManagerSetupInviteAction({
+            name: form.name.trim(),
+            username: form.username.trim(),
+            email: form.email.trim() || undefined,
+            employeeId: form.employeeId.trim(),
+            role: 'MANAGER',
+            team: form.team.trim().toUpperCase(),
+            position: form.position.trim() || 'Manager',
+            departmentId: form.departmentId || undefined,
+            phone: form.phone.trim() || undefined,
+            isActive: form.isActive,
+          })
+          : await createAdminUserAction({
             name: form.name.trim(),
             username: form.username.trim(),
             email: form.email.trim() || undefined,
@@ -233,6 +247,9 @@ const setField = <K extends keyof UserForm>(key: K, value: UserForm[K]) => setFo
 
       if (res.success) {
         toast.success(editingUser ? 'Data akun berhasil diperbarui.' : 'Akun pengguna baru berhasil dibuat.');
+        if ('setupToken' in res) {
+          setSetupInvite({ name: res.user.name, username: res.user.username, url: `${window.location.origin}/setup-password?token=${encodeURIComponent(res.setupToken)}` });
+        }
         setEditingUser(null);
         setCreating(false);
         setForm(EMPTY_FORM);
@@ -738,7 +755,12 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
             </div>
           </div>
 
-          {creating && (
+          {creating && form.role === 'MANAGER' && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
+              Akun Manager dibuat tanpa password sementara. Tautan setup kata sandi pribadi, berlaku 72 jam dan hanya dapat dipakai sekali, akan ditampilkan setelah akun tersimpan.
+            </div>
+          )}
+          {creating && form.role !== 'MANAGER' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold text-slate-700">
                 Password *
@@ -780,6 +802,24 @@ const resetPasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
             />
           </label>
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(setupInvite)}
+        onClose={() => setSetupInvite(null)}
+        title="Tautan Setup Kata Sandi"
+        eyebrow="KIRIM KE PEMILIK AKUN"
+        size="md"
+        footer={<div className="flex justify-end"><button type="button" onClick={() => setSetupInvite(null)} className="rounded-xl bg-[#0B3568] px-4 py-2 text-xs font-bold text-white">Tutup</button></div>}
+      >
+        <div className="space-y-3">
+          <p className="text-sm font-bold text-slate-900">{setupInvite?.name} · @{setupInvite?.username}</p>
+          <p className="text-xs leading-relaxed text-slate-600">Bagikan tautan ini langsung kepada pemilik akun. Tautan hanya ditampilkan sekarang, berlaku 72 jam, dan otomatis tidak berlaku setelah kata sandi dibuat.</p>
+          <div className="flex gap-2">
+            <input readOnly value={setupInvite?.url || ''} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs" aria-label="Tautan setup Manager" />
+            <button type="button" onClick={() => { if (setupInvite) void navigator.clipboard.writeText(setupInvite.url); }} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700"><Copy className="h-3.5 w-3.5" />Salin</button>
+          </div>
+          <p className="text-[10px] text-amber-800">Jangan kirim tautan ke grup atau kanal publik. Password tidak dibuat atau ditampilkan oleh Admin.</p>
+        </div>
       </Modal>
 <Modal
         open={Boolean(resetUser)}

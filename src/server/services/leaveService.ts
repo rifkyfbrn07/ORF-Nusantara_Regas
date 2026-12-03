@@ -39,7 +39,7 @@ export const NEXT_APPROVAL_STAGE: Record<ApprovalStage, ApprovalStage | null> = 
 
 /** Label Indonesia per tahap approval. */
 export const APPROVAL_STAGE_LABELS: Record<ApprovalStage, string> = {
-  REVIEWER: 'Menunggu Reviewer',
+  REVIEWER: 'Menunggu Team Reviewer',
   TEAM_LEAD: 'Menunggu Team Lead',
   GLOBAL_TEAM_LEAD: 'Menunggu Team Lead',
   LEAD_OPERATOR: 'Menunggu Lead Operator',
@@ -141,33 +141,30 @@ export async function getApprovalConfigurationStatus(team?: string | null): Prom
     return {
       team: null,
       complete: false,
-      missing: ['Tim operator', 'Global Team Lead', 'Lead Operator', 'Manager'],
+      missing: ['Tim operator', 'Team Reviewer', 'Team Lead', 'Manager'],
     };
   }
 
-  const [config, globalConfig] = await Promise.all([
-    getApprovalConfigForTeam(team),
-    prisma.globalApprovalConfig.findFirst(),
-  ]);
-  const ids = [globalConfig?.teamLeadId, config?.leadOperatorId, config?.managerId].filter((id): id is string => Boolean(id));
+  const config = await getApprovalConfigForTeam(team);
+  const ids = [config?.reviewerId, config?.teamLeadId, config?.managerId].filter((id): id is string => Boolean(id));
   const accounts = await prisma.user.findMany({
     where: { id: { in: ids } },
     select: { id: true, role: true, isActive: true },
   });
   const byId = new Map(accounts.map((account) => [account.id, account]));
-  const validAssignment = (id: string | null, stage: 'global' | 'leadOperator' | 'manager') => {
+  const validAssignment = (id: string | null, stage: 'reviewer' | 'teamLead' | 'manager') => {
     if (!id) return false;
-    if (stage !== 'global' && id === globalConfig?.teamLeadId) return false;
     const account = byId.get(id);
     if (!account || !account.isActive) return false;
     if (stage === 'manager') return account.role === Role.MANAGER;
-    if (stage === 'leadOperator') return account.role === Role.LEAD_OPERATOR;
-    return account.role !== Role.ADMIN;
+    return account.role !== Role.ADMIN && account.role !== Role.MANAGER;
   };
   const missing: string[] = [];
-  if (!validAssignment(globalConfig?.teamLeadId || null, 'global')) missing.push('Global Team Lead');
-  if (!validAssignment(config?.leadOperatorId || null, 'leadOperator')) missing.push('Lead Operator');
+  if (!validAssignment(config?.reviewerId || null, 'reviewer')) missing.push('Team Reviewer');
+  if (!validAssignment(config?.teamLeadId || null, 'teamLead')) missing.push('Team Lead');
   if (!validAssignment(config?.managerId || null, 'manager')) missing.push('Manager');
+  if (config?.reviewerId && config.reviewerId === config.teamLeadId) missing.push('Team Reviewer dan Team Lead harus berbeda');
+  if (config?.managerId && [config.reviewerId, config.teamLeadId].includes(config.managerId)) missing.push('Manager harus berbeda dari approver tahap sebelumnya');
   return { team, complete: missing.length === 0, missing };
 }
 
@@ -192,7 +189,7 @@ export async function assertApprovalAuthority(
   const config = await tx.teamConfig.findUnique({ where: { code: operator.team } });
 
   if (stage === 'REVIEWER') {
-    if (config?.reviewerId === approver.id) return;
+    if (approver.role !== Role.MANAGER && config?.reviewerId === approver.id) return;
     throw new Error('Hanya Reviewer dari tim operator yang berwenang memproses tahap ini.');
   }
 
@@ -209,7 +206,7 @@ export async function assertApprovalAuthority(
   }
 
   if (stage === 'TEAM_LEAD') {
-    if (config?.teamLeadId === approver.id && config.teamLeadId !== config.managerId) return;
+    if (approver.role !== Role.MANAGER && config?.teamLeadId === approver.id && config.teamLeadId !== config.managerId) return;
     throw new Error('Hanya Team Lead yang berwenang memproses tahap ini.');
   }
 
@@ -308,25 +305,24 @@ export async function submitLeaveRequest(params: SubmitLeaveParams) {
     if (!requestor?.isActive || requestor.team !== user.team) {
       throw new Error('Data akun atau tim berubah saat pengajuan diproses. Muat ulang halaman lalu coba lagi.');
     }
-    const [currentConfig, globalConfig] = await Promise.all([
-      tx.teamConfig.findUnique({ where: { code: user.team || '' } }),
-      tx.globalApprovalConfig.findFirst(),
-    ]);
-    const approverIds = [globalConfig?.teamLeadId, currentConfig?.leadOperatorId, currentConfig?.managerId]
+    const currentConfig = await tx.teamConfig.findUnique({ where: { code: user.team || '' } });
+    const approverIds = [currentConfig?.reviewerId, currentConfig?.teamLeadId, currentConfig?.managerId]
       .filter((id): id is string => Boolean(id));
     const approvers = await tx.user.findMany({
       where: { id: { in: approverIds } },
       select: { id: true, role: true, isActive: true },
     });
     const approverById = new Map(approvers.map((approver) => [approver.id, approver]));
-    const teamLead = globalConfig?.teamLeadId ? approverById.get(globalConfig.teamLeadId) : null;
-    const leadOperator = currentConfig?.leadOperatorId ? approverById.get(currentConfig.leadOperatorId) : null;
+    const reviewer = currentConfig?.reviewerId ? approverById.get(currentConfig.reviewerId) : null;
+    const teamLead = currentConfig?.teamLeadId ? approverById.get(currentConfig.teamLeadId) : null;
     const manager = currentConfig?.managerId ? approverById.get(currentConfig.managerId) : null;
     if (
       !currentConfig
-      || !teamLead?.isActive || teamLead.role === Role.ADMIN
-      || !leadOperator?.isActive || leadOperator.role !== Role.LEAD_OPERATOR
-      || globalConfig?.teamLeadId === currentConfig.leadOperatorId
+      || !reviewer?.isActive || reviewer.role === Role.ADMIN || reviewer.role === Role.MANAGER
+      || !teamLead?.isActive || teamLead.role === Role.ADMIN || teamLead.role === Role.MANAGER
+      || currentConfig.reviewerId === currentConfig.teamLeadId
+      || currentConfig.managerId === currentConfig.reviewerId
+      || currentConfig.managerId === currentConfig.teamLeadId
       || !manager?.isActive || manager.role !== Role.MANAGER
     ) {
       throw new Error(`Konfigurasi persetujuan tim ${user.team || 'belum dipetakan'} berubah atau belum lengkap. Hubungi Admin.`);
@@ -351,7 +347,7 @@ export async function submitLeaveRequest(params: SubmitLeaveParams) {
         storagePath: params.storagePath || null,
         uploadedAt: (params.attachmentUrl || params.driveFileId || params.storagePath) ? new Date() : null,
         status: RequestStatus.PENDING,
-        approvalStage: 'GLOBAL_TEAM_LEAD',
+        approvalStage: 'REVIEWER',
       },
       include: {
         user: {
@@ -378,17 +374,17 @@ export async function submitLeaveRequest(params: SubmitLeaveParams) {
         endDate: params.endDate,
         hasProof: Boolean(request.driveFileId || request.attachmentUrl || request.storagePath),
         team: requestor.team,
-        approvalStage: 'GLOBAL_TEAM_LEAD',
-        assignedApproverId: globalConfig?.teamLeadId,
+        approvalStage: 'REVIEWER',
+        assignedApproverId: currentConfig.reviewerId,
       },
     }, tx);
     if (!auditLog) throw new Error('Pengajuan tidak dapat dicatat pada audit log; perubahan dibatalkan.');
 
     await createNotification({
-      userId: globalConfig!.teamLeadId!,
+      userId: currentConfig.reviewerId!,
       type: 'LEAVE_STATUS',
       title: `Pengajuan ${params.type}: ${requestor.name}`,
-      message: `Operator ${requestor.name} (${requestor.employeeId}) dari Tim ${requestor.team} mengajukan ${params.type} periode ${params.startDate} s/d ${params.endDate}. Mohon diproses sebagai Global Team Lead.`,
+      message: `Operator ${requestor.name} (${requestor.employeeId}) dari Tim ${requestor.team} mengajukan ${params.type} periode ${params.startDate} s/d ${params.endDate}. Mohon diproses sebagai Team Reviewer.`,
       link: '/approval-inbox',
     }, tx);
 
@@ -618,9 +614,15 @@ export async function processLeaveApproval(params: ProcessLeaveApprovalParams) {
     // Approver berikutnya di tahap selanjutnya.
     if (decision === 'APPROVED' && nextStage) {
       const teamConfig = await tx.teamConfig.findUnique({ where: { code: existing.user.team || '' } });
-      const nextApproverId = nextStage === 'LEAD_OPERATOR' ? teamConfig?.leadOperatorId : teamConfig?.managerId;
+      const nextApproverId = nextStage === 'TEAM_LEAD'
+        ? teamConfig?.teamLeadId
+        : nextStage === 'MANAGER'
+          ? teamConfig?.managerId
+          : nextStage === 'LEAD_OPERATOR'
+            ? teamConfig?.leadOperatorId
+            : null;
       if (!nextApproverId || (nextStage === 'LEAD_OPERATOR' && nextApproverId === teamConfig?.managerId)) {
-        throw new Error(`Konfigurasi ${nextStage === 'LEAD_OPERATOR' ? 'Lead Operator' : 'Manager'} tim operator tidak tersedia.`);
+        throw new Error(`Konfigurasi ${nextStage === 'TEAM_LEAD' ? 'Team Lead' : nextStage === 'LEAD_OPERATOR' ? 'Lead Operator' : 'Manager'} tim operator tidak tersedia.`);
       }
       const nextApprover = await tx.user.findUnique({
         where: { id: nextApproverId },
@@ -631,18 +633,23 @@ export async function processLeaveApproval(params: ProcessLeaveApprovalParams) {
         || nextApprover.role === Role.ADMIN
         || (nextStage === 'LEAD_OPERATOR' && nextApprover.role !== Role.LEAD_OPERATOR)
         || (nextStage === 'MANAGER' && nextApprover.role !== Role.MANAGER)
+        || (nextStage === 'TEAM_LEAD' && nextApprover.role === Role.MANAGER)
       ) {
-        throw new Error(`Konfigurasi ${nextStage === 'TEAM_LEAD' ? 'Team Lead' : 'Manager'} tim operator tidak valid atau akun tidak aktif.`);
+        throw new Error(`Konfigurasi ${nextStage === 'TEAM_LEAD' ? 'Team Lead' : nextStage === 'LEAD_OPERATOR' ? 'Lead Operator' : 'Manager'} tim operator tidak valid atau akun tidak aktif.`);
       }
       await createNotification({
         userId: nextApproverId,
         type: 'LEAVE_STATUS',
         title: nextStage === 'LEAD_OPERATOR'
           ? `Pengajuan ${existing.type} menunggu persetujuan Lead Operator`
-          : `Pengajuan ${existing.type} menunggu keputusan Manager`,
+          : nextStage === 'TEAM_LEAD'
+            ? `Pengajuan ${existing.type} menunggu persetujuan Team Lead`
+            : `Pengajuan ${existing.type} menunggu keputusan Manager`,
         message: nextStage === 'LEAD_OPERATOR'
           ? `Permohonan ${existing.type} ${existing.user.name} (${existing.startDate} s/d ${existing.endDate}) telah disetujui Team Lead. Mohon diproses sebagai Lead Operator.`
-          : `Permohonan ${existing.type} ${existing.user.name} (${existing.startDate} s/d ${existing.endDate}) telah disetujui Lead Operator. Mohon diberikan keputusan akhir.`,
+          : nextStage === 'TEAM_LEAD'
+            ? `Permohonan ${existing.type} ${existing.user.name} (${existing.startDate} s/d ${existing.endDate}) telah disetujui Team Reviewer. Mohon diproses sebagai Team Lead.`
+            : `Permohonan ${existing.type} ${existing.user.name} (${existing.startDate} s/d ${existing.endDate}) telah disetujui Team Lead. Mohon diberikan keputusan akhir.`,
         link: '/approval-inbox',
       }, tx);
     }

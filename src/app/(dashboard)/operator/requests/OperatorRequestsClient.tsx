@@ -139,13 +139,13 @@ function parseReasonData(rawReason: string) {
 }
 
 const APPROVAL_STAGES = [
-  { key: 'REVIEWER', label: 'Reviewer' },
+  { key: 'REVIEWER', label: 'Team Reviewer' },
   { key: 'TEAM_LEAD', label: 'Team Lead' },
   { key: 'MANAGER', label: 'Manager' },
 ] as const;
 
 const STAGE_LABELS: Record<string, string> = {
-  REVIEWER: 'Menunggu Reviewer',
+  REVIEWER: 'Menunggu Team Reviewer',
   TEAM_LEAD: 'Menunggu Team Lead',
   MANAGER: 'Menunggu Manager',
   GLOBAL_TEAM_LEAD: 'Menunggu Team Lead',
@@ -153,7 +153,7 @@ const STAGE_LABELS: Record<string, string> = {
 };
 
 const STAGE_NAMES: Record<string, string> = {
-  REVIEWER: 'Reviewer',
+  REVIEWER: 'Team Reviewer',
   TEAM_LEAD: 'Team Lead',
   MANAGER: 'Manager',
   GLOBAL_TEAM_LEAD: 'Team Lead',
@@ -167,7 +167,7 @@ export function getLeaveDisplayStatusLabel(r: {
 }): string {
   if (r.status === 'APPROVED') return 'Disetujui';
   if (r.status === 'REJECTED') return 'Ditolak';
-  return STAGE_LABELS[r.approvalStage || 'REVIEWER'] || 'Menunggu Reviewer';
+  return STAGE_LABELS[r.approvalStage || 'REVIEWER'] || 'Menunggu Team Reviewer';
 }
 
 function formatStageDate(value?: string | Date | null): string {
@@ -177,7 +177,7 @@ function formatStageDate(value?: string | Date | null): string {
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-/** Pipeline approval Reviewer → Team Lead → Manager untuk satu pengajuan. */
+/** Pipeline approval Team Reviewer → Team Lead → Manager untuk satu pengajuan. */
 function StageTimeline({ request }: { request: LeaveRequestItem }) {
   const approved = request.status === 'APPROVED';
   const rejected = request.status === 'REJECTED';
@@ -325,7 +325,7 @@ function ApprovalQueueRow({
           </span>
           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-full">
             <Clock className="h-3 w-3" />
-            {STAGE_LABELS[stage] || 'Menunggu Reviewer'}
+            {STAGE_LABELS[stage] || 'Menunggu Team Reviewer'}
           </span>
           {hasProof && (
             <button
@@ -485,7 +485,7 @@ export function OperatorRequestsClient({
       setError(res.error || 'Gagal mengirimkan pengajuan.');
     } else {
       setSuccess(
-        'Pengajuan berhasil dikirimkan. Alur persetujuan berurutan: Reviewer → Team Lead → Manager. Anda dapat memantau statusnya pada daftar di bawah.'
+        'Pengajuan berhasil dikirimkan. Alur persetujuan berurutan: Team Reviewer → Team Lead → Manager. Anda dapat memantau statusnya pada daftar di bawah.'
       );
       setShowModal(false);
       setFormData({
@@ -695,7 +695,7 @@ export function OperatorRequestsClient({
                     )}
 
                     {[
-                      { label: 'Reviewer', name: r.reviewerName, note: r.reviewerNote },
+                      { label: 'Team Reviewer', name: r.reviewerName, note: r.reviewerNote },
                       { label: 'Team Lead', name: r.teamLeadName, note: r.teamLeadNote },
                       { label: 'Manager', name: r.managerName, note: r.managerNote },
                     ]
@@ -789,7 +789,7 @@ export function OperatorRequestsClient({
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Pengajuan yang menunggu keputusan Anda pada tahap saat ini. Keputusan berjalan
-              berurutan: Reviewer → Team Lead → Manager.
+              berurutan: Team Reviewer → Team Lead → Manager.
             </p>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">

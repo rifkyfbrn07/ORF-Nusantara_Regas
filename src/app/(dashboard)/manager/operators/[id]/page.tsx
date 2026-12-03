@@ -193,7 +193,7 @@ export default async function OperatorDetailPage({
                     <p className="text-[11px] text-slate-600 mt-0.5">&ldquo;{l.reason}&rdquo;</p>
                     <div className="mt-1.5 space-y-0.5 text-[10px] text-slate-500">
                       {([
-                        { key: 'REVIEWER', label: 'Reviewer', name: l.reviewerName, at: l.reviewerApprovedAt, note: l.reviewerNote },
+                        { key: 'REVIEWER', label: 'Team Reviewer', name: l.reviewerName, at: l.reviewerApprovedAt, note: l.reviewerNote },
                         { key: 'TEAM_LEAD', label: 'Team Lead', name: l.teamLeadName, at: l.teamLeadApprovedAt, note: l.teamLeadNote },
                         { key: 'MANAGER', label: 'Manager', name: l.managerName, at: l.managerApprovedAt, note: l.managerNote },
                       ] as const).map((stage) => {
